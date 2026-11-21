@@ -30,3 +30,28 @@ func TestSpread(t *testing.T) {
 		}
 	}
 }
+
+// Every page is in the row whose spread holds it, and the rows cover the
+// book in order.
+func TestRows(t *testing.T) {
+	for _, l := range []layout{single, twoPages, coverAlone} {
+		for n := 1; n <= 7; n++ {
+			next := 0
+			for r := range l.rows(n) {
+				s := l.spread(l.first(r), n)
+				if s[0] != next {
+					t.Fatalf("%s, %d pages: row %d starts at %d, want %d", layoutNames[l], n, r, s[0], next)
+				}
+				for _, p := range s {
+					if l.row(p) != r {
+						t.Fatalf("%s, %d pages: page %d in row %d, want %d", layoutNames[l], n, p, l.row(p), r)
+					}
+				}
+				next = s[len(s)-1] + 1
+			}
+			if next != n {
+				t.Fatalf("%s, %d pages: rows end at %d", layoutNames[l], n, next)
+			}
+		}
+	}
+}

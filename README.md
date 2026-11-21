@@ -19,9 +19,13 @@ Or start it without a file and press ⌘O, or drop a book on the window.
 
 Books open again at the page they were left at. Without a book, the window lists the books opened lately: click one to open it, or right-click it to remove it from the list. **File › Open Recent** and the app's Dock menu list them too. The list and the pages are kept in `library.json`, beside the saved words, by package `library`, which like `wordlist` has no UI or platform code.
 
+## Scrolling
+
+The pages run one under another, or in spreads of two with the Two Pages layouts, and scroll with the trackpad, the mouse wheel or the scroll bar. The page counter shows the page that fills most of the window, and the book reopens there. Zoomed wider than the window, the pages scroll sideways too. Only the pages in view and a spread either side are rendered; a page not yet rendered shows at its size with a spinner, so the scroll bar doesn't jump.
+
 | Keys | Action |
 |---|---|
-| → / Space, ← / ⇧Space | Next, previous page |
+| → / Space / Page Down, ← / ⇧Space / Page Up | Next, previous page |
 | Home, End | First, last page |
 | ⌘= / ⌘− | Zoom in, out |
 | ⌘0 / ⌘9 | Fit page, fit width |

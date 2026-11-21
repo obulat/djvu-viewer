@@ -2,8 +2,10 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"djvu-viewer/godjvu"
@@ -35,7 +37,7 @@ const (
 	// only every so many DIPs.
 	boxStep  = 32
 	zoomStep = 1.25
-	maxCache = 8
+	maxCache = 16
 	// pageGap is the space between the pages of a spread, in DIPs.
 	pageGap = 8
 )
@@ -49,8 +51,8 @@ type renderKey struct {
 	boxW, boxH int     // the room for the page, in DIPs, for the fit modes
 }
 
-// pageNotShown marks a page of a spread that has no rendering yet.
-var pageNotShown = &rendered{}
+// pageSize is a page's size in pixels, and its resolution.
+type pageSize struct{ w, h, dpi int }
 
 // rendered is a page drawn for a renderKey.
 type rendered struct {
@@ -78,9 +80,18 @@ type viewer struct {
 	mode       zoomMode
 	scale      float32
 
-	cache  map[renderKey]*rendered
-	busy   bool
-	scroll ui.ScrollState
+	// sizes are the pages' sizes, read as the book opens.
+	sizes []pageSize
+	// pages scrolls through the spreads, one row each. jump is the row a
+	// goTo scrolls to, -1 once the list shows it; shownLayout is the
+	// layout the rows are of. viewW and viewH are the room for the pages.
+	pages        ui.ListState
+	jump         int
+	shownLayout  layout
+	viewW, viewH float32
+
+	cache map[renderKey]*rendered
+	busy  bool
 
 	booklet bookletState
 	// notice is shown as a toast once.
@@ -131,6 +142,7 @@ func newViewer() *viewer {
 		words:      map[int][]godjvu.Word{},
 		links:      map[int][]godjvu.Link{},
 		layoutName: layoutNames[single],
+		jump:       -1,
 		engines:    ocr.Engines,
 	}
 	v.booklet.init()
@@ -156,6 +168,10 @@ func (v *viewer) open(path string) {
 	}
 	go func() {
 		doc, err := godjvu.Open(path)
+		var sizes []pageSize
+		if err == nil {
+			sizes = pageSizes(doc)
+		}
 		v.post(func() {
 			v.loading = false
 			if err != nil {
@@ -165,7 +181,7 @@ func (v *viewer) open(path string) {
 			if v.doc != nil {
 				v.doc.Close()
 			}
-			v.doc, v.path, v.page = doc, path, 0
+			v.doc, v.path, v.page, v.sizes = doc, path, 0, sizes
 			var book *library.Book
 			if v.library != nil {
 				// Back where the book was left; the next frame snaps the
@@ -189,7 +205,9 @@ func (v *viewer) open(path string) {
 			if v.panel == panelContents && len(v.outline()) == 0 {
 				v.panel = panelNone
 			}
-			v.scroll.X, v.scroll.Y = 0, 0
+			v.pages, v.shownLayout = ui.ListState{}, v.layout()
+			v.page = v.layout().spread(v.page, doc.PageCount())[0]
+			v.scrollToPage()
 			if v.win != nil {
 				v.win.SetTitle(filepath.Base(path))
 			}
@@ -232,20 +250,34 @@ func (v *viewer) spread() []int {
 	return v.layout().spread(v.page, v.doc.PageCount())
 }
 
-// goTo shows the spread holding page.
+// goTo scrolls to the spread holding page.
 func (v *viewer) goTo(page int) {
 	if v.doc == nil {
 		return
 	}
 	page = v.layout().spread(page, v.doc.PageCount())[0]
 	if page != v.page {
-		v.page = page
-		v.scroll.X, v.scroll.Y = 0, 0
 		v.sel, v.pressing = selection{}, nil
-		if v.library != nil {
-			v.library.SetPage(v.path, page)
-		}
 	}
+	v.setPage(page)
+	v.scrollToPage()
+}
+
+// setPage makes page the one read, as the reader goes or scrolls there.
+func (v *viewer) setPage(page int) {
+	if page == v.page {
+		return
+	}
+	v.page = page
+	if v.library != nil {
+		v.library.SetPage(v.path, page)
+	}
+}
+
+// scrollToPage scrolls the pages to the top of the spread read.
+func (v *viewer) scrollToPage() {
+	v.jump = v.layout().row(v.page)
+	v.pages.ScrollTo(v.jump, ui.Start)
 }
 
 func (v *viewer) nextSpread() {
@@ -257,13 +289,33 @@ func (v *viewer) nextSpread() {
 
 func (v *viewer) prevSpread() { v.goTo(v.page - 1) }
 
-// zoom multiplies the shown size of the page by f.
-func (v *viewer) zoom(f float32, current *rendered) {
-	if current == nil || current.scale == 0 {
+// zoom multiplies the shown size of the pages by f.
+func (v *viewer) zoom(f float32) {
+	s := v.scaleOf(v.page)
+	if s == 0 {
 		return
 	}
 	v.mode = custom
-	v.scale = max(0.05, min(current.scale*f, 4))
+	v.scale = max(0.05, min(s*f, 4))
+}
+
+// pageSizes reads the size of every page of doc, the first's for a page
+// that tells none.
+func pageSizes(doc *godjvu.Document) []pageSize {
+	sizes := make([]pageSize, doc.PageCount())
+	for i := range sizes {
+		if info, err := doc.PageInfo(i); err == nil && info.Width > 0 && info.Height > 0 {
+			sizes[i] = pageSize{info.Width, info.Height, info.DPI}
+		} else if i > 0 {
+			sizes[i] = sizes[0]
+		}
+	}
+	for i := range sizes {
+		if sizes[i].w == 0 {
+			sizes[i] = pageSize{w: 2480, h: 3508, dpi: 300} // A4, until a page tells
+		}
+	}
+	return sizes
 }
 
 // keyFor is the rendering of page that the window wants, for a window of
@@ -282,6 +334,29 @@ func (v *viewer) keyFor(page, slots int, w, h float32) renderKey {
 	k.boxW = round((room - float32(slots-1)*pageGap) / float32(slots))
 	k.boxH = round(h - toolbarRoom - 2*pageMargin)
 	return k
+}
+
+// scaleFor is the DIPs per pixel that k shows a page of pw×ph pixels at.
+func scaleFor(k renderKey, pw, ph float32) float32 {
+	switch k.mode {
+	case fitPage:
+		return min(float32(k.boxW)/pw, float32(k.boxH)/ph)
+	case fitWidth:
+		return float32(k.boxW) / pw
+	}
+	return k.scale
+}
+
+// want is the rendering the window wants of page.
+func (v *viewer) want(page int) renderKey { return v.keyFor(page, v.slots(), v.viewW, v.viewH) }
+
+// scaleOf is the DIPs per pixel page is shown at.
+func (v *viewer) scaleOf(page int) float32 {
+	if page < 0 || page >= len(v.sizes) {
+		return 0
+	}
+	sz := v.sizes[page]
+	return scaleFor(v.want(page), float32(sz.w), float32(sz.h))
 }
 
 // slots is how many pages side by side the layout makes room for.
@@ -303,8 +378,9 @@ func (v *viewer) render(k renderKey) {
 				return // a book since replaced
 			}
 			if len(v.cache) >= maxCache {
+				lo, hi := v.nearby()
 				for old := range v.cache {
-					if old.page < v.page-2 || old.page > v.page+3 || old.mode != v.mode {
+					if old.page < lo || old.page > hi || old != v.want(old.page) && v.cache[v.want(old.page)] != nil {
 						delete(v.cache, old)
 					}
 				}
@@ -320,15 +396,7 @@ func renderPage(k renderKey) *rendered {
 		return &rendered{err: err}
 	}
 	pw, ph := float32(info.Width), float32(info.Height)
-	var s float32
-	switch k.mode {
-	case fitPage:
-		s = min(float32(k.boxW)/pw, float32(k.boxH)/ph)
-	case fitWidth:
-		s = float32(k.boxW) / pw
-	default:
-		s = k.scale
-	}
+	s := scaleFor(k, pw, ph)
 	w, h := pw*s, ph*s
 	// Render at the screen's pixels, but no finer than the scan itself.
 	px := min(float64(pixelsPerDIP*s), 1)
@@ -341,29 +409,53 @@ func renderPage(k renderKey) *rendered {
 	return &rendered{bitmap: ui.NewBitmap(img), w: w, h: h, scale: s, dpi: info.DPI}
 }
 
+// shownRows returns the rows of spreads the list showed last, or the row
+// read before it showed any.
+func (v *viewer) shownRows() (first, last int) {
+	first, last = v.pages.Visible()
+	if last < first || v.jump >= 0 {
+		r := v.layout().row(v.page)
+		return r, r
+	}
+	return first, last
+}
+
+// nearby returns the pages worth keeping rendered: those shown, and a
+// spread or two around them.
+func (v *viewer) nearby() (lo, hi int) {
+	l, n := v.layout(), v.doc.PageCount()
+	first, last := v.shownRows()
+	lo = l.first(max(0, first-1))
+	end := l.spread(l.first(min(l.rows(n)-1, last+2)), n)
+	return lo, end[len(end)-1]
+}
+
 func (v *viewer) view(c *ui.Context) {
 	t := c.Theme()
 	w, h := c.Size()
 
-	if v.doc != nil {
-		v.goTo(v.page) // after a change of layout
-	}
 	// The pages fit in what the sidebar leaves.
-	pw := w
+	v.viewW, v.viewH = w, h
 	if v.panel != panelNone && v.doc != nil {
-		pw -= sidebarWidth
+		v.viewW -= sidebarWidth
 	}
-	pages := v.spread()
-	shown := v.request(pages, pw, h)
 	if v.doc != nil {
-		v.autoRecognize(pages)
-	}
-	var cur *rendered
-	if len(shown) > 0 && shown[0] != pageNotShown {
-		cur = shown[0]
+		if l := v.layout(); l != v.shownLayout {
+			// Rows of other spreads: back to the one read.
+			v.shownLayout = l
+			v.page = l.spread(v.page, v.doc.PageCount())[0]
+			v.scrollToPage()
+		}
+		v.request()
+		first, last := v.shownRows()
+		var shown []int
+		for r := first; r <= last; r++ {
+			shown = append(shown, v.layout().spread(v.layout().first(r), v.doc.PageCount())...)
+		}
+		v.autoRecognize(shown)
 	}
 
-	v.shortcuts(c, cur)
+	v.shortcuts(c)
 	if v.notice != "" {
 		c.Toast(v.notice)
 		v.notice = ""
@@ -378,7 +470,7 @@ func (v *viewer) view(c *ui.Context) {
 		root.Border(3, t.Accent)
 	}
 	root.Children(func() {
-		v.toolbar(c, cur)
+		v.toolbar(c)
 		switch {
 		case v.loading:
 			ui.Column(c).Grow(1).Center().Children(func() { ui.Spinner(c) })
@@ -393,14 +485,7 @@ func (v *viewer) view(c *ui.Context) {
 				if v.panel != panelNone {
 					v.sidebar(c)
 				}
-				ui.ScrollBoth(c).TrackScroll(&v.scroll).Grow(1).Background(t.Surface).Children(func() {
-					ui.Row(c).MinWidth(pw).MinHeight(h - toolbarRoom).Padding(pageMargin).Gap(pageGap).
-						Center().Children(func() {
-						for i, r := range shown {
-							v.showPage(c.Key(pages[i]), pages[i], r, pw, h)
-						}
-					})
-				})
+				v.pageList(c)
 			})
 		}
 		v.linkDialog(c)
@@ -412,62 +497,138 @@ func (v *viewer) view(c *ui.Context) {
 	})
 }
 
-// request returns the renderings of pages, pageNotShown for those not ready,
-// and starts rendering the first one missing, or else the next spread.
-func (v *viewer) request(pages []int, w, h float32) []*rendered {
+// pageList shows the book's spreads one under another, scrolling, and
+// follows the spread read as the reader scrolls.
+func (v *viewer) pageList(c *ui.Context) {
+	t := c.Theme()
+	l, n := v.layout(), v.doc.PageCount()
 	slots := v.slots()
-	shown := make([]*rendered, len(pages))
-	var missing []renderKey
-	for i, p := range pages {
-		k := v.keyFor(p, slots, w, h)
-		if r := v.cache[k]; r != nil {
-			shown[i] = r
-			continue
-		}
-		missing = append(missing, k)
-		// Keep showing an older rendering of the page while a new size
-		// renders, as after resizing the window.
-		shown[i] = pageNotShown
-		for old, r := range v.cache {
-			if old.page == p && old.doc == v.doc && r.err == nil {
-				shown[i] = r
-				break
+	size := func(page int) (float32, float32, float32) {
+		sz := v.sizes[page]
+		s := scaleFor(v.keyFor(page, slots, v.viewW, v.viewH), float32(sz.w), float32(sz.h))
+		return float32(sz.w) * s, float32(sz.h) * s, s
+	}
+	// As wide as the widest spread, when zoomed past the window.
+	var wide float32
+	if v.mode == custom {
+		for r := range l.rows(n) {
+			var rw float32
+			for i, p := range l.spread(l.first(r), n) {
+				pw, _, _ := size(p)
+				rw += pw + float32(i)*pageGap
 			}
+			wide = max(wide, rw+2*pageMargin)
 		}
 	}
-	if len(pages) > 0 && len(missing) == 0 {
-		// Read ahead.
-		if last := pages[len(pages)-1]; last+1 < v.doc.PageCount() {
-			for _, p := range v.layout().spread(last+1, v.doc.PageCount()) {
-				if k := v.keyFor(p, slots, w, h); v.cache[k] == nil {
-					missing = append(missing, k)
-				}
+	bounds := map[int]ui.Rect{}
+	list := ui.List(c.Key("pages"), &v.pages, l.rows(n), func(r int) {
+		pages := l.spread(l.first(r), n)
+		row := ui.Row(c).Gap(pageGap).Center()
+		bounds[r] = row.Bounds()
+		row.Children(func() {
+			for _, p := range pages {
+				pw, ph, s := size(p)
+				v.showPage(c.Key(p), p, pw, ph, s)
 			}
-		}
+		})
+	}).Grow(1).Background(t.Surface).Padding(pageMargin).Gap(pageMargin).Label("Pages")
+	if wide > 0 {
+		list.RowWidth(wide - 2*pageMargin)
 	}
-	if !v.busy && len(missing) > 0 {
-		v.render(missing[0])
-	}
-	return shown
+	v.followScroll(c, list.Bounds(), bounds)
 }
 
-func (v *viewer) showPage(c *ui.Context, page int, r *rendered, w, h float32) {
+// followScroll makes the spread that shows most in view the one read, once
+// a goTo's spread has come into view.
+func (v *viewer) followScroll(c *ui.Context, view ui.Rect, rows map[int]ui.Rect) {
+	if view.H <= 0 {
+		return
+	}
+	l := v.layout()
+	if v.jump >= 0 {
+		if first, last := v.pages.Visible(); first <= v.jump && v.jump <= last {
+			v.jump = -1
+		}
+		return
+	}
+	cur := l.row(v.page)
+	best, most := cur, float32(-1)
+	if b, ok := rows[cur]; ok {
+		most = min(b.Y+b.H, view.Y+view.H) - max(b.Y, view.Y)
+	}
+	// The earliest that shows most, unless the one read shows as much.
+	for _, r := range slices.Sorted(maps.Keys(rows)) {
+		b := rows[r]
+		if shows := min(b.Y+b.H, view.Y+view.H) - max(b.Y, view.Y); b.H > 0 && shows > most+0.5 {
+			best, most = r, shows
+		}
+	}
+	if p := l.first(best); most > 0 && p != v.page {
+		v.setPage(p)
+		c.Invalidate() // for the toolbar, built before the pages
+	}
+}
+
+// request starts rendering the first page missing of those shown, the
+// spread read first, or else of the spreads around them.
+func (v *viewer) request() {
+	if v.busy {
+		return
+	}
+	l, n := v.layout(), v.doc.PageCount()
+	first, last := v.shownRows()
+	rows := []int{l.row(v.page)}
+	for r := first; r <= last; r++ {
+		rows = append(rows, r)
+	}
+	rows = append(rows, last+1, first-1, last+2)
+	for _, r := range rows {
+		if r < 0 || r >= l.rows(n) {
+			continue
+		}
+		for _, p := range l.spread(l.first(r), n) {
+			if k := v.want(p); v.cache[k] == nil {
+				v.render(k)
+				return
+			}
+		}
+	}
+}
+
+// rendering returns page's rendering for the window, or an older one of
+// another size while that renders, as after resizing the window or
+// zooming; nil if there is none.
+func (v *viewer) rendering(page int) *rendered {
+	if r := v.cache[v.want(page)]; r != nil {
+		return r
+	}
+	for k, r := range v.cache {
+		if k.page == page && k.doc == v.doc && r.err == nil {
+			return r
+		}
+	}
+	return nil
+}
+
+// showPage shows page w×h DIPs, at s DIPs per page pixel.
+func (v *viewer) showPage(c *ui.Context, page int, w, h, s float32) {
 	t := c.Theme()
+	r := v.rendering(page)
+	box := ui.Box(c).Size(w, h).
+		Label(fmt.Sprintf("Page %d", page+1)).
+		Shadow(0, 1, 6, 0, ui.RGBA(0, 0, 0, 0.25))
 	switch {
-	case r == pageNotShown:
-		ui.Column(c).Size(w*0.4, h*0.6).Center().Children(func() { ui.Spinner(c) })
+	case r == nil:
+		box.Background(ui.RGBA(255, 255, 255, 1)).Center().Children(func() { ui.Spinner(c) })
 	case r.err != nil:
-		ui.Column(c).Size(w*0.4, h*0.3).Center().Children(func() {
+		box.Background(ui.RGBA(255, 255, 255, 1)).Center().Padding(16).Children(func() {
 			ui.Text(c, r.err.Error()).TextColor(t.Danger)
 		})
 	default:
 		tint, found := t.Selection, ui.RGBA(255, 200, 0, 0.35)
-		marks := v.highlightRects(page, r.scale)
-		hits := v.hitRects(page, r.scale)
-		box := ui.Box(c).Size(r.w, r.h).
-			Label(fmt.Sprintf("Page %d", page+1)).
-			Shadow(0, 1, 6, 0, ui.RGBA(0, 0, 0, 0.25))
-		hover := v.pagePointer(c, box, page, r.scale)
+		marks := v.highlightRects(page, s)
+		hits := v.hitRects(page, s)
+		hover := v.pagePointer(c, box, page, s)
 		box.Draw(func(p *ui.Painter, rect ui.Rect) {
 			p.Image(r.bitmap, rect, ui.FillBox)
 			at := func(m ui.Rect) ui.Rect { return ui.Rect{X: rect.X + m.X, Y: rect.Y + m.Y, W: m.W, H: m.H} }
@@ -492,7 +653,7 @@ func message(c *ui.Context, text string, color ui.Color) {
 	})
 }
 
-func (v *viewer) toolbar(c *ui.Context, cur *rendered) {
+func (v *viewer) toolbar(c *ui.Context) {
 	open := v.doc != nil
 	ui.Toolbar(c, func() {
 		if ui.Button(c.Key("open"), "Open…").Clicked() {
@@ -539,20 +700,20 @@ func (v *viewer) toolbar(c *ui.Context, cur *rendered) {
 		if ui.Button(c.Key("fitwidth"), "Fit Width").Disabled(!open || v.mode == fitWidth).Clicked() {
 			v.mode = fitWidth
 		}
-		if ui.Button(c.Key("zoomout"), "−").Label("Zoom out").Width(36).Disabled(cur == nil).Clicked() {
-			v.zoom(1/zoomStep, cur)
+		if ui.Button(c.Key("zoomout"), "−").Label("Zoom out").Width(36).Disabled(!open).Clicked() {
+			v.zoom(1 / zoomStep)
 		}
-		if cur != nil && cur.dpi > 0 {
+		if open && v.page < len(v.sizes) && v.sizes[v.page].dpi > 0 {
 			// 100% is the page at its printed size, on a 96-DIP inch.
-			ui.Textf(c, "%.0f%%", cur.scale*float32(cur.dpi)/96*100).MinWidth(48)
+			ui.Textf(c, "%.0f%%", v.scaleOf(v.page)*float32(v.sizes[v.page].dpi)/96*100).MinWidth(48)
 		}
-		if ui.Button(c.Key("zoomin"), "+").Label("Zoom in").Width(36).Disabled(cur == nil).Clicked() {
-			v.zoom(zoomStep, cur)
+		if ui.Button(c.Key("zoomin"), "+").Label("Zoom in").Width(36).Disabled(!open).Clicked() {
+			v.zoom(zoomStep)
 		}
 	}).Label("Viewer")
 }
 
-func (v *viewer) shortcuts(c *ui.Context, cur *rendered) {
+func (v *viewer) shortcuts(c *ui.Context) {
 	if c.Shortcut(ui.Cmd, ui.KeyO) {
 		v.chooseFile()
 	}
@@ -579,18 +740,18 @@ func (v *viewer) shortcuts(c *ui.Context, cur *rendered) {
 		}
 	case c.Shortcut(0, ui.KeyEscape):
 		v.sel = selection{}
-	case c.Shortcut(0, ui.KeyRight), c.Shortcut(0, ui.KeySpace):
+	case c.Shortcut(0, ui.KeyRight), c.Shortcut(0, ui.KeySpace), c.Shortcut(0, ui.KeyPageDown):
 		v.nextSpread()
-	case c.Shortcut(0, ui.KeyLeft), c.Shortcut(ui.Shift, ui.KeySpace):
+	case c.Shortcut(0, ui.KeyLeft), c.Shortcut(ui.Shift, ui.KeySpace), c.Shortcut(0, ui.KeyPageUp):
 		v.prevSpread()
 	case c.Shortcut(0, ui.KeyHome):
 		v.goTo(0)
 	case c.Shortcut(0, ui.KeyEnd):
 		v.goTo(v.doc.PageCount() - 1)
 	case c.Shortcut(ui.Cmd, ui.KeyEqual):
-		v.zoom(zoomStep, cur)
+		v.zoom(zoomStep)
 	case c.Shortcut(ui.Cmd, ui.KeyMinus):
-		v.zoom(1/zoomStep, cur)
+		v.zoom(1 / zoomStep)
 	case c.Shortcut(ui.Cmd, ui.Key0):
 		v.mode = fitPage
 	case c.Shortcut(ui.Cmd, ui.Key9):

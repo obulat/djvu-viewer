@@ -114,6 +114,79 @@ func TestViewerShowsPages(t *testing.T) {
 	}
 }
 
+// Scrolling goes through the pages one under another: the page counter
+// follows, the pages coming into view render, and the book reopens where
+// it was scrolled to.
+func TestScrollThroughPages(t *testing.T) {
+	v, tt, pump := testViewer(t)
+	if v.doc.PageCount() < 30 {
+		t.Skip("a short book")
+	}
+	for range 5 {
+		tt.Scroll(500, 500, 0, 400)
+		pump()
+	}
+	if v.page == 0 {
+		t.Fatal("still at the first page after scrolling down")
+	}
+	if !tt.HasText(fmt.Sprintf("%d / ", v.page+1)) {
+		t.Errorf("page %d, counter %q", v.page+1, tt.Texts())
+	}
+	if r := v.cache[v.want(v.page)]; r == nil || r.err != nil {
+		t.Errorf("page %d scrolled to is not rendered: %+v", v.page+1, r)
+	}
+	if b, ok := tt.Find(fmt.Sprintf("Page %d", v.page+1)); !ok || b.Y > 1000 || b.Y+b.H < toolbarRoom {
+		t.Errorf("page %d not in view: %+v", v.page+1, b)
+	}
+	if books, _ := v.library.Recent(); books[0].Page != v.page {
+		t.Errorf("library keeps page %d, at %d", books[0].Page+1, v.page+1)
+	}
+	back := v.page
+	for range 5 {
+		tt.Scroll(500, 500, 0, -400)
+		pump()
+	}
+	if v.page >= back {
+		t.Errorf("at page %d after scrolling up from %d", v.page+1, back+1)
+	}
+
+	// Going to a page far off scrolls there and stays there.
+	v.goTo(25)
+	pump()
+	tt.Frame()
+	if v.page != 25 {
+		t.Fatalf("at page %d after going to 26", v.page+1)
+	}
+	if b, ok := tt.Find("Page 26"); !ok || b.Y > 200 {
+		t.Errorf("page 26 at %+v", b)
+	}
+	if err := tt.Click("Next page"); err != nil {
+		t.Fatal(err)
+	}
+	pump()
+	tt.Frame()
+	if v.page != 26 || !tt.HasText("27 / ") {
+		t.Errorf("Next page from 26 went to %d", v.page+1)
+	}
+
+	// Zoomed past the window's width, the pages scroll sideways too.
+	for range 4 {
+		if err := tt.Click("Zoom in"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pump()
+	b, _ := tt.Find("Page 27")
+	tt.Scroll(500, 500, 300, 0)
+	pump()
+	if a, _ := tt.Find("Page 27"); a.X >= b.X {
+		t.Errorf("page at x %v after scrolling right from %v", a.X, b.X)
+	}
+	if v.page != 26 {
+		t.Errorf("scrolling sideways went to page %d", v.page+1)
+	}
+}
+
 func TestDropFileOnWindow(t *testing.T) {
 	path := testFile(t)
 	v, tt, pump := newTestViewer(t)
@@ -794,7 +867,8 @@ func TestRecognizeText(t *testing.T) {
 	if !v.recognizer.dialog.open || !tt.HasText("Recognize Text") {
 		t.Fatal("no dialog")
 	}
-	v.recognizer.dialog.languages = []string{"ru", "en"}
+	// Not as they show, yet: page 2 shows under page 1.
+	v.recognizer.dialog.languages, v.recognizer.dialog.auto = []string{"ru", "en"}, false
 	if err := tt.Click("This Page"); err != nil {
 		t.Fatal(err)
 	}
@@ -833,6 +907,7 @@ func TestRecognizeText(t *testing.T) {
 	}
 
 	// The next page is recognized as it is shown.
+	v.recognizer.settings.Auto = true
 	v.goTo(1)
 	pump()
 	for v.recognizer.busy || len(v.recognizer.queue) > 0 {
