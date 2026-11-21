@@ -39,6 +39,17 @@ The Layout menu shows one page, two pages side by side (1–2, 3–4, …), or t
 
 Links in a book's annotations work as in other viewers. Links to a page go there; the pointer shows a hand, the link's comment shows as a tooltip, and the link is underlined. Links to the web ask before opening in the browser, since scans often carry advertisements over whole pages.
 
+## Recognizing text
+
+Books scanned without OCR have no text to select, save or search. **Recognize Text…**, in a page's context menu or in the search sidebar, recognizes it:
+- **Engines:** macOS's own Vision (about 0.2 s a page), and Tesseract where it is installed (`brew install tesseract`, about 1 s a page; it reads more languages, Armenian among them). The dialog lets you choose between them when there are both.
+- **Languages:** list them, the most likely first. The first time, they are guessed from the scripts of the book's title; **Add a language…** offers every language the engine reads.
+- **Scope:** **This Page**, or **All Pages** without a text layer, in the background with a Stop button. With **Recognize each page without text as I open it**, pages are recognized as you read.
+
+Each book's engine, languages and choice are kept with the recent books. The recognized words are kept in the app's data folder (`ocr/`), one file per book, so a page is recognized only once. The book itself is not changed. Recognized words work as a text layer does: selecting, copying, saving words and searching. A search says how many pages it couldn't search because they have no text yet.
+
+Package `ocr` holds the engines behind one interface, with BCP 47 language tags (`ru`, `tr`, `hy`, `zh-Hans`) whatever codes each engine uses, so other engines, as Android's ML Kit, can join them.
+
 ## Book info
 
 **Book Info…** edits the book's metadata (title, author, year, publisher, and any other fields) and its table of contents. Entries can be renamed, given a page, moved, indented under the entry above, removed, or added for the current page. **Save** writes the book in place, safely: a temporary file replaces it only once it's whole and reads back. **Save As…** writes a copy. The pages themselves are copied byte for byte. Metadata is kept the way DjVuLibre's `djvused` keeps it, so other DjVu tools read it. Books made of separate files, one per page, can't be saved yet.

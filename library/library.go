@@ -21,6 +21,19 @@ type Book struct {
 	Page   int       `json:"page"`
 	Pages  int       `json:"pages"`
 	Opened time.Time `json:"opened"`
+	// Recognition is how to recognize the text of pages without any:
+	// nil until the reader first asks for it.
+	Recognition *Recognition `json:"recognition,omitempty"`
+}
+
+// Recognition is a book's settings for recognizing text.
+type Recognition struct {
+	// Engine names the engine; "" for the best there is.
+	Engine string `json:"engine,omitempty"`
+	// Languages are BCP 47 tags, the most likely first.
+	Languages []string `json:"languages,omitempty"`
+	// Auto recognizes pages as they are shown.
+	Auto bool `json:"auto,omitempty"`
 }
 
 // MaxBooks is how many books the list keeps.
@@ -127,6 +140,23 @@ func (f *File) SetPage(path string, page int) error {
 		return nil
 	}
 	books[i].Page = page
+	return f.save(books)
+}
+
+// SetRecognition records how to recognize the text of the book at path,
+// if it is in the list.
+func (f *File) SetRecognition(path string, r Recognition) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	books, err := f.load()
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(books, func(x Book) bool { return x.Path == path })
+	if i < 0 {
+		return nil
+	}
+	books[i].Recognition = &r
 	return f.save(books)
 }
 

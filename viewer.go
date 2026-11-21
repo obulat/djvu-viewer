@@ -8,6 +8,7 @@ import (
 
 	"djvu-viewer/godjvu"
 	"djvu-viewer/library"
+	"djvu-viewer/ocr"
 	"djvu-viewer/wordlist"
 
 	"github.com/egoist/mygo"
@@ -106,6 +107,12 @@ type viewer struct {
 	confirmURL string
 	editor     editorState
 
+	// recognizer recognizes the text of pages without any; engines lists
+	// the system's engines, ocrCache keeps what they found.
+	recognizer recognizer
+	engines    func() []ocr.Engine
+	ocrCache   *ocr.Cache
+
 	// words and links hold the open book's pages' words and links, by
 	// page, once read.
 	words    map[int][]godjvu.Word
@@ -124,6 +131,7 @@ func newViewer() *viewer {
 		words:      map[int][]godjvu.Word{},
 		links:      map[int][]godjvu.Link{},
 		layoutName: layoutNames[single],
+		engines:    ocr.Engines,
 	}
 	v.booklet.init()
 	v.post = func(fn func()) {
@@ -158,14 +166,17 @@ func (v *viewer) open(path string) {
 				v.doc.Close()
 			}
 			v.doc, v.path, v.page = doc, path, 0
+			var book *library.Book
 			if v.library != nil {
 				// Back where the book was left; the next frame snaps the
 				// page to its spread.
 				if b, err := v.library.Opened(path, bookTitle(path), doc.PageCount()); err == nil {
 					v.page = b.Page
+					book = &b
 				}
 				v.recent = nil
 			}
+			v.loadRecognition(book)
 			if v.opened != nil {
 				v.opened(path)
 			}
@@ -344,6 +355,9 @@ func (v *viewer) view(c *ui.Context) {
 	}
 	pages := v.spread()
 	shown := v.request(pages, pw, h)
+	if v.doc != nil {
+		v.autoRecognize(pages)
+	}
 	var cur *rendered
 	if len(shown) > 0 && shown[0] != pageNotShown {
 		cur = shown[0]
@@ -391,6 +405,7 @@ func (v *viewer) view(c *ui.Context) {
 		}
 		v.linkDialog(c)
 		v.editorDialog(c)
+		v.recognizeDialog(c)
 		v.bookletDialog(c)
 		v.saveDialog(c)
 		v.wordsDialog(c)

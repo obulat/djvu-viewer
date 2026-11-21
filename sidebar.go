@@ -133,6 +133,13 @@ func (v *viewer) searchPanel(c *ui.Context) {
 	default:
 		ui.Textf(c, "%d found · ⌘G next, ⇧⌘G previous", len(s.hits)).TextColor(t.TextMuted).FontSize(12)
 	}
+	if !s.running && s.blank > 0 {
+		ui.Textf(c, "%d of %d pages have no text to search yet.", s.blank, v.doc.PageCount()).
+			TextColor(t.TextMuted).FontSize(12)
+		if ui.Button(c.Key("recognize"), "Recognize Text…").Clicked() {
+			v.startRecognizing()
+		}
+	}
 	ui.Scroll(c).Grow(1).Children(func() {
 		ui.Column(c).Gap(2).Children(func() {
 			for i, h := range s.hits {

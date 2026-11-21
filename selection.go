@@ -48,8 +48,11 @@ func (v *viewer) wordsOf(page int) []godjvu.Word {
 		return ws
 	}
 	// A page whose text fails to decode is shown without; its pixels
-	// matter more.
+	// matter more. Without a text layer, it has what was recognized.
 	ws, _ := v.doc.Words(page)
+	if len(ws) == 0 {
+		ws = recognized(v.recognizer.text, page)
+	}
 	v.words[page] = ws
 	return ws
 }
@@ -213,6 +216,9 @@ func (v *viewer) pagePointer(c *ui.Context, box ui.Element, page int, s float32)
 			v.startSaving()
 		}
 		m.Separator()
+		if m.Item("Recognize Text…").Chosen() {
+			v.startRecognizing()
+		}
 		if m.Item("Select All").Shortcut(ui.Cmd, ui.KeyA).Disabled(len(ws) == 0).Chosen() {
 			v.selectAll(page)
 		}

@@ -34,6 +34,12 @@ func TestLibrary(t *testing.T) {
 	if b, _ := f.Opened("/a.djvu", "a", 40); b.Page != 0 {
 		t.Fatalf("page %d of 40", b.Page)
 	}
+	if err := f.SetRecognition("/a.djvu", Recognition{Languages: []string{"ru", "en"}, Auto: true}); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := f.Opened("/a.djvu", "a", 40); b.Recognition == nil || b.Recognition.Languages[1] != "en" || !b.Recognition.Auto {
+		t.Fatalf("recognition %+v", b.Recognition)
+	}
 	if err := f.Remove("/b.djvu"); err != nil {
 		t.Fatal(err)
 	}

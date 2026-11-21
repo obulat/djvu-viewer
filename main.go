@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 
 	"djvu-viewer/library"
+	"djvu-viewer/ocr"
 	"djvu-viewer/wordlist"
 
 	"github.com/egoist/mygo"
@@ -29,6 +30,7 @@ func main() {
 		if dir, err := mygo.App.Path(mygo.PathUserData); err == nil {
 			v.store = wordlist.OpenFile(filepath.Join(dir, "words.json"))
 			v.library = library.OpenFile(filepath.Join(dir, "library.json"))
+			v.ocrCache = ocr.NewCache(filepath.Join(dir, "ocr"))
 		} else {
 			log.Printf("words and recent books will not be kept: %v", err)
 		}

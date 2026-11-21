@@ -15,6 +15,7 @@ import (
 
 	"djvu-viewer/godjvu"
 	"djvu-viewer/library"
+	"djvu-viewer/ocr"
 	"djvu-viewer/wordlist"
 
 	"github.com/egoist/mygo/ui"
@@ -736,5 +737,135 @@ func TestEditBookInfo(t *testing.T) {
 		if err != nil || !strings.Contains(string(out), "#7") {
 			t.Fatalf("djvused reads %q, %v", out, err)
 		}
+	}
+}
+
+// fakeEngine recognizes the same three words on every page, at fixed
+// places of the image.
+type fakeEngine struct {
+	calls [][]string
+}
+
+func (f *fakeEngine) Name() string { return "Fake" }
+
+func (f *fakeEngine) Languages() ([]ocr.Language, error) {
+	return []ocr.Language{ocr.NewLanguage("en"), ocr.NewLanguage("ru"), ocr.NewLanguage("hy")}, nil
+}
+
+func (f *fakeEngine) Recognize(img image.Image, tags []string) ([]ocr.Word, error) {
+	f.calls = append(f.calls, tags)
+	b := img.Bounds()
+	at := func(x0, y0, x1, y1 float64) image.Rectangle {
+		return image.Rect(int(x0*float64(b.Dx())), int(y0*float64(b.Dy())), int(x1*float64(b.Dx())), int(y1*float64(b.Dy())))
+	}
+	return []ocr.Word{
+		{Text: "Кибернетика", Box: at(0.1, 0.1, 0.4, 0.15), Line: 0},
+		{Text: "помогает", Box: at(0.45, 0.1, 0.7, 0.15), Line: 0},
+		{Text: "учиться.", Box: at(0.1, 0.2, 0.35, 0.25), Line: 1},
+	}, nil
+}
+
+// Pages without a text layer get one recognized: the words select, save
+// and search like a text layer's, the book's languages are kept, pages
+// shown later are recognized as they come, and the text is cached.
+func TestRecognizeText(t *testing.T) {
+	path := corpusBook(t, func(d *godjvu.Document) bool {
+		ws, _ := d.Words(0)
+		ws2, _ := d.Words(1)
+		return d.PageCount() > 3 && len(ws) == 0 && len(ws2) == 0
+	})
+	cache := ocr.NewCache(filepath.Join(t.TempDir(), "ocr"))
+	fake := &fakeEngine{}
+	v, tt, pump := newTestViewer(t)
+	v.ocrCache, v.engines = cache, func() []ocr.Engine { return []ocr.Engine{fake} }
+	v.open(path)
+	pump()
+	v.goTo(0)
+	pump()
+	if len(v.wordsOf(0)) != 0 {
+		t.Fatal("the page has text already")
+	}
+	box, _ := tt.Find("Page 1")
+	tt.RightClickAt(box.X+box.W/2, box.Y+box.H/2)
+	if err := tt.ChooseMenuItem("Recognize Text…"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !v.recognizer.dialog.open || !tt.HasText("Recognize Text") {
+		t.Fatal("no dialog")
+	}
+	v.recognizer.dialog.languages = []string{"ru", "en"}
+	if err := tt.Click("This Page"); err != nil {
+		t.Fatal(err)
+	}
+	pump()
+	for v.recognizer.busy {
+		pump()
+	}
+	if len(fake.calls) != 1 || !reflect.DeepEqual(fake.calls[0], []string{"ru", "en"}) {
+		t.Fatalf("engine called %v", fake.calls)
+	}
+	ws := v.wordsOf(0)
+	info, _ := v.doc.PageInfo(0)
+	if len(ws) != 3 || ws[2].Line != 1 {
+		t.Fatalf("words %+v", ws)
+	}
+	if b := ws[0].Box; b.Min.X < info.Width/10-2 || b.Min.X > info.Width/10+2 || b.Max.Y > info.Height {
+		t.Fatalf("box %v on a page of %dx%d", b, info.Width, info.Height)
+	}
+	tt.Click("Close")
+	tt.Frame()
+
+	// Search finds them.
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Frame()
+	tt.Type("кибер")
+	tt.Key(0, ui.KeyEnter)
+	pump()
+	for v.search.running {
+		pump()
+	}
+	if len(v.search.hits) != 1 || v.search.hits[0].page != 0 {
+		t.Fatalf("search found %+v", v.search.hits)
+	}
+	if want := v.doc.PageCount() - 1; v.search.blank != want || !tt.HasText(fmt.Sprintf("%d of %d pages have no text to search yet.", want, v.doc.PageCount())) {
+		t.Fatalf("%d pages without text, want %d", v.search.blank, want)
+	}
+
+	// The next page is recognized as it is shown.
+	v.goTo(1)
+	pump()
+	for v.recognizer.busy || len(v.recognizer.queue) > 0 {
+		pump()
+	}
+	if len(v.wordsOf(1)) != 3 {
+		t.Fatal("page 2 was not recognized as it was shown")
+	}
+
+	// Another viewer reads the text and the languages back, without the
+	// engine.
+	w, _, wpump := newTestViewer(t)
+	fake2 := &fakeEngine{}
+	w.ocrCache, w.engines, w.library = cache, func() []ocr.Engine { return []ocr.Engine{fake2} }, v.library
+	w.open(path)
+	wpump()
+	w.goTo(0)
+	wpump()
+	if len(w.wordsOf(0)) != 3 || len(w.wordsOf(1)) != 3 {
+		t.Fatal("the text was not cached")
+	}
+	if !reflect.DeepEqual(w.recognizer.settings.Languages, []string{"ru", "en"}) {
+		t.Fatalf("languages %v", w.recognizer.settings.Languages)
+	}
+}
+
+func TestGuessedLanguages(t *testing.T) {
+	v, _, pump := newTestViewer(t)
+	v.engines = func() []ocr.Engine { return []ocr.Engine{&fakeEngine{}} }
+	v.path = "/books/Маленькая книжка о большой памяти.djvu"
+	_ = pump
+	v.startRecognizing()
+	if !reflect.DeepEqual(v.recognizer.dialog.languages, []string{"ru"}) {
+		t.Fatalf("guessed %v", v.recognizer.dialog.languages)
 	}
 }

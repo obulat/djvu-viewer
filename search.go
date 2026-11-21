@@ -29,7 +29,9 @@ type searchState struct {
 	running bool
 	gen     int
 	done    int
-	focus   bool
+	// blank counts the pages searched that have no text at all.
+	blank int
+	focus bool
 }
 
 // fold makes text comparable whatever its case, and ё as е, as Russian
@@ -125,25 +127,32 @@ func snippet(ws []godjvu.Word, from, to int) string {
 func (v *viewer) startSearch() {
 	s := &v.search
 	s.gen++
-	s.asked, s.hits, s.current, s.done = s.query, nil, -1, 0
+	s.asked, s.hits, s.current, s.done, s.blank = s.query, nil, -1, 0, 0
 	if strings.TrimSpace(s.query) == "" || v.doc == nil {
 		s.running = false
 		return
 	}
 	s.running = true
 	gen, doc, query, from := s.gen, v.doc, s.query, v.page
+	// What was recognized, as it is now: the goroutine reads no state.
+	ocrText := map[int][]godjvu.Word{}
+	for p := range v.recognizer.text.Text {
+		ocrText[p] = recognized(v.recognizer.text, p)
+	}
 	go func() {
 		n := doc.PageCount()
 		var batch []hit
+		blank := 0
 		flush := func(done int, last bool) {
-			hits := batch
-			batch = nil
+			hits, nblank := batch, blank
+			batch, blank = nil, 0
 			v.post(func() {
 				if s.gen != gen {
 					return
 				}
 				s.hits = append(s.hits, hits...)
 				s.done = done
+				s.blank += nblank
 				if last {
 					s.running = false
 				}
@@ -161,6 +170,12 @@ func (v *viewer) startSearch() {
 		}
 		for i := range n {
 			ws, err := doc.Words(i)
+			if err == nil && len(ws) == 0 {
+				ws = ocrText[i]
+			}
+			if len(ws) == 0 {
+				blank++
+			}
 			if err == nil {
 				for _, f := range findIn(ws, query) {
 					batch = append(batch, hit{page: i, from: f[0], to: f[1], snippet: snippet(ws, f[0], f[1])})
