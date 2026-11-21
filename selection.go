@@ -139,12 +139,24 @@ func (v *viewer) copySelection(c *ui.Context) {
 
 // pagePointer handles the pointer on a page shown as box, at s DIPs per
 // page pixel: dragging selects words, a double click selects one, a click
-// clears the selection.
-func (v *viewer) pagePointer(c *ui.Context, box ui.Element, page int, s float32) {
+// follows a link or clears the selection. It returns the box of the link
+// under the pointer, in DIPs, if any.
+func (v *viewer) pagePointer(c *ui.Context, box ui.Element, page int, s float32) *ui.Rect {
 	ws := v.wordsOf(page)
+	links := v.linksOf(page)
 	x, y, over := box.PointerPosition()
 	px, py := int(x/s), int(y/s)
-	if over && len(ws) > 0 {
+	var hover *ui.Rect
+	if l, ok := linkAt(links, px, py); over && ok {
+		box.Cursor(ui.CursorPointer)
+		tip := l.Comment
+		if tip == "" {
+			tip = l.URL
+		}
+		box.Tooltip(tip)
+		b := l.Box
+		hover = &ui.Rect{X: float32(b.Min.X) * s, Y: float32(b.Min.Y) * s, W: float32(b.Dx()) * s, H: float32(b.Dy()) * s}
+	} else if over && len(ws) > 0 {
 		box.Cursor(ui.CursorText)
 	}
 	b, pressed := box.PressedButton()
@@ -154,17 +166,13 @@ func (v *viewer) pagePointer(c *ui.Context, box ui.Element, page int, s float32)
 		pt, _, _ := box.PressedPointer()
 		v.pressing = &press{page: page, at: ui.Point{X: x, Y: y}, since: c.Now(), touch: pt != ui.PointerMouse}
 		if v.pressing.touch {
-			c.AnimationFrame()
+			// A frame then, to see whether the press held still.
+			c.After(longPress)
 		}
 	case pressed && v.pressing.page == page:
 		p := v.pressing
 		if !p.dragged && !p.held && max(abs(x-p.at.X), abs(y-p.at.Y)) >= dragThreshold {
 			p.dragged = true
-		}
-		// Frames keep coming while the press holds still, to see when it
-		// has lasted: MyGo has no timer of its own to wake the view.
-		if p.touch && !p.dragged && !p.held && c.Now().Sub(p.since) < longPress {
-			c.AnimationFrame()
 		}
 		if p.touch && !p.dragged && !p.held && c.Now().Sub(p.since) >= longPress {
 			p.held = true
@@ -178,10 +186,14 @@ func (v *viewer) pagePointer(c *ui.Context, box ui.Element, page int, s float32)
 			v.sel = selection{page: page, anchor: anchor, focus: nearestWord(ws, px, py), active: true}
 		}
 	case !pressed && v.pressing != nil && v.pressing.page == page:
-		if !v.pressing.dragged && !v.pressing.held {
-			v.sel = selection{}
-		}
+		p := v.pressing
 		v.pressing = nil
+		if !p.dragged && !p.held {
+			v.sel = selection{}
+			if l, ok := linkAt(links, int(p.at.X/s), int(p.at.Y/s)); ok {
+				v.follow(l.URL, page)
+			}
+		}
 	}
 	if box.DoubleClicked() {
 		if i := wordAt(ws, px, py); i >= 0 {
@@ -205,6 +217,7 @@ func (v *viewer) pagePointer(c *ui.Context, box ui.Element, page int, s float32)
 			v.selectAll(page)
 		}
 	})
+	return hover
 }
 
 // highlightRects returns the boxes to tint for the selection on page, in

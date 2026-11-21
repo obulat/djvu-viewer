@@ -6,6 +6,8 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -501,5 +503,156 @@ func TestEditCommands(t *testing.T) {
 	tt.Command("copy")
 	if want := selectedText(ws, 0, len(ws)-1); tt.Clipboard() != want {
 		t.Fatal("selectAll did not select the page")
+	}
+}
+
+func TestFindIn(t *testing.T) {
+	var ws []godjvu.Word
+	for i, l := range []string{"Эта маленькая книжка о боль-", "шой Памяти, имеет ёлку", "и память."} {
+		for _, w := range strings.Fields(l) {
+			ws = append(ws, godjvu.Word{Text: w, Line: i})
+		}
+	}
+	for q, want := range map[string][][2]int{
+		"памят":           {{6, 6}, {10, 10}},
+		"большой":         {{4, 5}},
+		"книжка о":        {{2, 3}},
+		"большой памяти,": {{4, 6}},
+		"елку":            {{8, 8}},
+		"нет":             nil,
+		"  ":              nil,
+	} {
+		if got := findIn(ws, q); !reflect.DeepEqual(got, want) {
+			t.Errorf("%q: %v, want %v", q, got, want)
+		}
+	}
+	if got := snippet(ws, 4, 5); got != "Эта маленькая книжка о большой Памяти, имеет ёлку и память." {
+		t.Errorf("snippet %q", got)
+	}
+}
+
+// ⌘F searches the book's text: its hits are listed, shown and selected,
+// and ⌘G steps through them.
+func TestSearch(t *testing.T) {
+	v, tt, pump := testViewer(t)
+	page, word := -1, ""
+	for i := range v.doc.PageCount() {
+		for _, w := range v.wordsOf(i) {
+			if c := wordlist.CleanWord(w.Text); len([]rune(c)) >= 6 {
+				page, word = i, c
+				break
+			}
+		}
+		if page >= 0 && i > 3 {
+			break
+		}
+	}
+	if page < 0 {
+		t.Skip("the book has no text")
+	}
+	tt.Key(ui.Cmd, ui.KeyF)
+	tt.Frame()
+	tt.Type(word)
+	tt.Key(0, ui.KeyEnter)
+	pump()
+	for v.search.running {
+		pump()
+	}
+	if len(v.search.hits) == 0 {
+		t.Fatalf("no hits for %q: query %q asked %q panel %d texts %q", word, v.search.query, v.search.asked, v.panel, tt.Texts())
+	}
+	if !tt.HasText(fmt.Sprintf("%d found · ⌘G next, ⇧⌘G previous", len(v.search.hits))) {
+		t.Fatalf("no count: %q", tt.Texts())
+	}
+	h := v.search.hits[v.search.current]
+	if !v.sel.active || v.sel.page != h.page || !slices.Contains(v.spread(), h.page) {
+		t.Fatalf("hit %+v not shown: page %d, selection %+v", h, v.page, v.sel)
+	}
+	before := v.search.current
+	tt.Key(ui.Cmd, ui.KeyG)
+	if len(v.search.hits) > 1 && v.search.current != (before+1)%len(v.search.hits) {
+		t.Fatalf("⌘G went from %d to %d", before, v.search.current)
+	}
+}
+
+// corpusBook returns a book of DJVU_CORPUS that ok accepts.
+func corpusBook(t *testing.T, ok func(*godjvu.Document) bool) string {
+	dir := os.Getenv("DJVU_CORPUS")
+	if dir == "" {
+		t.Skip("set DJVU_CORPUS")
+	}
+	var found string
+	filepath.WalkDir(dir, func(p string, e os.DirEntry, err error) error {
+		if found != "" || err != nil || e.IsDir() || strings.Contains(p, "/.caltrash/") || !strings.EqualFold(filepath.Ext(p), ".djvu") {
+			return nil
+		}
+		if d, err := godjvu.Open(p); err == nil && ok(d) {
+			found = p
+		}
+		return nil
+	})
+	if found == "" {
+		t.Skip("no such book in DJVU_CORPUS")
+	}
+	return found
+}
+
+// The table of contents lists the outline, and choosing an entry goes to
+// its page.
+func TestContents(t *testing.T) {
+	path := corpusBook(t, func(d *godjvu.Document) bool {
+		o, _ := d.Outline()
+		return len(o) >= 3
+	})
+	v, tt, pump := newTestViewer(t)
+	v.open(path)
+	pump()
+	if err := tt.Click("Contents"); err != nil {
+		t.Fatalf("%v: %q", err, tt.Texts())
+	}
+	pump()
+	b := v.outline()[2]
+	want, ok := v.doc.PageOf(b.URL, 0)
+	if !ok {
+		t.Skipf("%q leads to no page", b.URL)
+	}
+	if err := tt.Click(b.Title); err != nil {
+		t.Fatal(err)
+	}
+	pump()
+	if !slices.Contains(v.spread(), want) {
+		t.Fatalf("%q went to page %d, want %d", b.Title, v.page+1, want+1)
+	}
+}
+
+// A click on a web link asks before opening it.
+func TestWebLink(t *testing.T) {
+	path := corpusBook(t, func(d *godjvu.Document) bool {
+		a, err := d.Annotations(0)
+		return err == nil && len(a.Links) > 0 && !strings.HasPrefix(a.Links[0].URL, "#")
+	})
+	v, tt, pump := newTestViewer(t)
+	v.open(path)
+	pump()
+	l := v.linksOf(0)[0]
+	box, ok := tt.Find("Page 1")
+	if !ok {
+		t.Fatal("page 1 not shown")
+	}
+	info, _ := v.doc.PageInfo(0)
+	s := box.W / float32(info.Width)
+	c := l.Box.Min.Add(l.Box.Max).Div(2)
+	tt.ClickAt(box.X+float32(c.X)*s, box.Y+float32(c.Y)*s)
+	tt.Frame()
+	if v.confirmURL != l.URL || !tt.HasText(l.URL) {
+		t.Logf("texts %q", tt.Texts())
+		t.Fatalf("clicking %q asked %q", l.URL, v.confirmURL)
+	}
+	if err := tt.Click("Cancel"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if v.confirmURL != "" || len(tt.OpenedURLs()) != 0 {
+		t.Fatalf("Cancel left %q, opened %v", v.confirmURL, tt.OpenedURLs())
 	}
 }

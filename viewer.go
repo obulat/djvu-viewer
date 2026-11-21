@@ -98,8 +98,17 @@ type viewer struct {
 	saving saveForm
 	saved  wordsPanel
 
-	// words holds the words of the open book's pages, by page, once read.
+	// panel is what the sidebar shows, if anything.
+	panel    panel
+	contents contentsState
+	search   searchState
+	// confirmURL is a web address the reader clicked, to ask about.
+	confirmURL string
+
+	// words and links hold the open book's pages' words and links, by
+	// page, once read.
 	words    map[int][]godjvu.Word
+	links    map[int][]godjvu.Link
 	sel      selection
 	pressing *press
 
@@ -109,7 +118,12 @@ type viewer struct {
 }
 
 func newViewer() *viewer {
-	v := &viewer{cache: map[renderKey]*rendered{}, words: map[int][]godjvu.Word{}, layoutName: layoutNames[single]}
+	v := &viewer{
+		cache:      map[renderKey]*rendered{},
+		words:      map[int][]godjvu.Word{},
+		links:      map[int][]godjvu.Link{},
+		layoutName: layoutNames[single],
+	}
 	v.booklet.init()
 	v.post = func(fn func()) {
 		mygo.RunOnMain(func() {
@@ -156,7 +170,13 @@ func (v *viewer) open(path string) {
 			}
 			clear(v.cache)
 			clear(v.words)
+			clear(v.links)
 			v.sel, v.pressing = selection{}, nil
+			v.contents = contentsState{}
+			v.search = searchState{query: v.search.query, gen: v.search.gen + 1}
+			if v.panel == panelContents && len(v.outline()) == 0 {
+				v.panel = panelNone
+			}
 			v.scroll.X, v.scroll.Y = 0, 0
 			if v.win != nil {
 				v.win.SetTitle(filepath.Base(path))
@@ -316,8 +336,13 @@ func (v *viewer) view(c *ui.Context) {
 	if v.doc != nil {
 		v.goTo(v.page) // after a change of layout
 	}
+	// The pages fit in what the sidebar leaves.
+	pw := w
+	if v.panel != panelNone && v.doc != nil {
+		pw -= sidebarWidth
+	}
 	pages := v.spread()
-	shown := v.request(pages, w, h)
+	shown := v.request(pages, pw, h)
 	var cur *rendered
 	if len(shown) > 0 && shown[0] != pageNotShown {
 		cur = shown[0]
@@ -347,15 +372,23 @@ func (v *viewer) view(c *ui.Context) {
 		case v.doc == nil:
 			v.startScreen(c)
 		default:
-			ui.ScrollBoth(c).TrackScroll(&v.scroll).Grow(1).Background(t.Surface).Children(func() {
-				ui.Row(c).MinWidth(w).MinHeight(h - toolbarRoom).Padding(pageMargin).Gap(pageGap).
-					Center().Children(func() {
-					for i, r := range shown {
-						v.showPage(c.Key(pages[i]), pages[i], r, w, h)
-					}
+			// Stretched, so that the sidebar is as high as the window and
+			// its lists scroll within it.
+			ui.Row(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
+				if v.panel != panelNone {
+					v.sidebar(c)
+				}
+				ui.ScrollBoth(c).TrackScroll(&v.scroll).Grow(1).Background(t.Surface).Children(func() {
+					ui.Row(c).MinWidth(pw).MinHeight(h - toolbarRoom).Padding(pageMargin).Gap(pageGap).
+						Center().Children(func() {
+						for i, r := range shown {
+							v.showPage(c.Key(pages[i]), pages[i], r, pw, h)
+						}
+					})
 				})
 			})
 		}
+		v.linkDialog(c)
 		v.bookletDialog(c)
 		v.saveDialog(c)
 		v.wordsDialog(c)
@@ -411,18 +444,28 @@ func (v *viewer) showPage(c *ui.Context, page int, r *rendered, w, h float32) {
 			ui.Text(c, r.err.Error()).TextColor(t.Danger)
 		})
 	default:
-		tint := t.Selection
+		tint, found := t.Selection, ui.RGBA(255, 200, 0, 0.35)
 		marks := v.highlightRects(page, r.scale)
+		hits := v.hitRects(page, r.scale)
 		box := ui.Box(c).Size(r.w, r.h).
 			Label(fmt.Sprintf("Page %d", page+1)).
-			Shadow(0, 1, 6, 0, ui.RGBA(0, 0, 0, 0.25)).
-			Draw(func(p *ui.Painter, rect ui.Rect) {
-				p.Image(r.bitmap, rect, ui.FillBox)
-				for _, m := range marks {
-					p.Fill(ui.Rect{X: rect.X + m.X, Y: rect.Y + m.Y, W: m.W, H: m.H}, tint, 2)
-				}
-			})
-		v.pagePointer(c, box, page, r.scale)
+			Shadow(0, 1, 6, 0, ui.RGBA(0, 0, 0, 0.25))
+		hover := v.pagePointer(c, box, page, r.scale)
+		box.Draw(func(p *ui.Painter, rect ui.Rect) {
+			p.Image(r.bitmap, rect, ui.FillBox)
+			at := func(m ui.Rect) ui.Rect { return ui.Rect{X: rect.X + m.X, Y: rect.Y + m.Y, W: m.W, H: m.H} }
+			for _, m := range hits {
+				p.Fill(at(m), found, 2)
+			}
+			for _, m := range marks {
+				p.Fill(at(m), tint, 2)
+			}
+			if hover != nil {
+				// The link under the pointer, as viewers outline it.
+				m := at(*hover)
+				p.Fill(ui.Rect{X: m.X, Y: m.Y + m.H - 2, W: m.W, H: 2}, t.Accent, 0)
+			}
+		})
 	}
 }
 
@@ -444,6 +487,12 @@ func (v *viewer) toolbar(c *ui.Context, cur *rendered) {
 		if ui.Button(c.Key("words"), "Words").Disabled(v.store == nil).Clicked() {
 			v.saved.open = true
 			v.loadWords()
+		}
+		if ui.Button(c.Key("contents"), "Contents").Disabled(!open).Clicked() {
+			v.togglePanel(panelContents)
+		}
+		if ui.Button(c.Key("search-button"), "Search").Disabled(!open).Clicked() {
+			v.togglePanel(panelSearch)
 		}
 		ui.Spacer(c)
 		pages := v.spread()
@@ -491,6 +540,12 @@ func (v *viewer) shortcuts(c *ui.Context, cur *rendered) {
 		return
 	}
 	switch {
+	case c.Shortcut(ui.Cmd, ui.KeyF):
+		v.panel, v.search.focus = panelSearch, true
+	case c.Shortcut(ui.Cmd, ui.KeyG):
+		v.stepHit(1)
+	case c.Shortcut(ui.Cmd|ui.Shift, ui.KeyG):
+		v.stepHit(-1)
 	case c.Shortcut(ui.Cmd, ui.KeyC):
 		v.copySelection(c)
 	case c.Shortcut(ui.Cmd, ui.KeyS):
