@@ -51,7 +51,7 @@ func main() {
 		}))
 		v.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:   "DjVu Viewer",
-			Width:   900,
+			Width:   1100,
 			Height:  1000,
 			Content: ui.View(v.view),
 		})

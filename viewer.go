@@ -104,6 +104,7 @@ type viewer struct {
 	search   searchState
 	// confirmURL is a web address the reader clicked, to ask about.
 	confirmURL string
+	editor     editorState
 
 	// words and links hold the open book's pages' words and links, by
 	// page, once read.
@@ -389,6 +390,7 @@ func (v *viewer) view(c *ui.Context) {
 			})
 		}
 		v.linkDialog(c)
+		v.editorDialog(c)
 		v.bookletDialog(c)
 		v.saveDialog(c)
 		v.wordsDialog(c)
@@ -483,6 +485,9 @@ func (v *viewer) toolbar(c *ui.Context, cur *rendered) {
 		}
 		if ui.Button(c.Key("booklet"), "Booklet…").Disabled(!open).Clicked() {
 			v.booklet.open = true
+		}
+		if ui.Button(c.Key("book-info"), "Book Info…").Disabled(!open).Clicked() {
+			v.startEditing()
 		}
 		if ui.Button(c.Key("words"), "Words").Disabled(v.store == nil).Clicked() {
 			v.saved.open = true

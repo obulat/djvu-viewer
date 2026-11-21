@@ -25,10 +25,23 @@ Books open again at the page they were left at. Without a book, the window lists
 | Home, End | First, last page |
 | ⌘= / ⌘− | Zoom in, out |
 | ⌘0 / ⌘9 | Fit page, fit width |
+| ⌘F, ⌘G, ⇧⌘G | Search the book, go to the next or previous hit |
 | ⌘C, ⌘A, Esc | Copy the selected text, select the page's text, clear the selection |
 | Double-click, then ⌘S | Select a word, then save it |
 
 The Layout menu shows one page, two pages side by side (1–2, 3–4, …), or two pages with the cover alone (1, 2–3, 4–5, …).
+
+## Contents, search and links
+
+**Contents** opens a sidebar with the book's table of contents, where it has one: choosing an entry goes to its page.
+
+**Search** (⌘F) searches the text layer. Type and press Return. It finds words containing what you typed, phrases across several words, and words hyphenated across lines, ignoring case and treating ё as е. Hits are listed with the words around them and highlighted on their pages. Return or ⌘G goes to the next one, ⇧⌘G to the previous; each is selected, so ⌘C copies it and ⌘S saves it.
+
+Links in a book's annotations work as in other viewers. Links to a page go there; the pointer shows a hand, the link's comment shows as a tooltip, and the link is underlined. Links to the web ask before opening in the browser, since scans often carry advertisements over whole pages.
+
+## Book info
+
+**Book Info…** edits the book's metadata (title, author, year, publisher, and any other fields) and its table of contents. Entries can be renamed, given a page, moved, indented under the entry above, removed, or added for the current page. **Save** writes the book in place, safely: a temporary file replaces it only once it's whole and reads back. **Save As…** writes a copy. The pages themselves are copied byte for byte. Metadata is kept the way DjVuLibre's `djvused` keeps it, so other DjVu tools read it. Books made of separate files, one per page, can't be saved yet.
 
 ## Selecting text
 

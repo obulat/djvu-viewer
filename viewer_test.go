@@ -5,6 +5,7 @@ import (
 	"image"
 	"image/png"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -36,7 +37,7 @@ func newTestViewer(t *testing.T) (*viewer, *ui.Tester, func()) {
 	dir := t.TempDir()
 	v.store = wordlist.OpenFile(filepath.Join(dir, "words.json"))
 	v.library = library.OpenFile(filepath.Join(dir, "library.json"))
-	tt := ui.NewTester(v.view, 900, 1000)
+	tt := ui.NewTester(v.view, 1100, 1000)
 	// pump runs posted work and redraws until nothing renders.
 	pump := func() {
 		deadline := time.After(60 * time.Second)
@@ -102,13 +103,13 @@ func TestViewerShowsPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	pump()
-	k := v.keyFor(v.page, v.slots(), 900, 1000)
+	k := v.keyFor(v.page, v.slots(), 1100, 1000)
 	r := v.cache[k]
 	if r == nil || r.err != nil {
 		t.Fatalf("fit width rendering %+v", r)
 	}
-	if r.w < 800 {
-		t.Errorf("fit width shows the page %v DIPs wide in a 900-DIP window", r.w)
+	if r.w < 1000 {
+		t.Errorf("fit width shows the page %v DIPs wide in an 1100-DIP window", r.w)
 	}
 }
 
@@ -654,5 +655,86 @@ func TestWebLink(t *testing.T) {
 	tt.Frame()
 	if v.confirmURL != "" || len(tt.OpenedURLs()) != 0 {
 		t.Fatalf("Cancel left %q, opened %v", v.confirmURL, tt.OpenedURLs())
+	}
+}
+
+func TestEditorTree(t *testing.T) {
+	e := editorState{entries: []entry{
+		{title: "A", page: 1}, {title: "A1", page: 2, depth: 1}, {title: "A1a", page: 3, depth: 2},
+		{title: "B", url: "http://x/", depth: 5}, {title: "B1", page: 9, depth: 1},
+	}}
+	e.fixDepths()
+	if e.entries[3].depth != 3 {
+		t.Fatalf("depth kept at %d", e.entries[3].depth)
+	}
+	e.entries[3].depth = 0
+	o := e.outline()
+	if len(o) != 2 || o[0].Children[0].Children[0].URL != "#3" || o[1].URL != "http://x/" || o[1].Children[0].Title != "B1" {
+		t.Fatalf("outline %+v", o)
+	}
+	e.fields = []field{{key: "title", value: " T "}, {key: "year"}, {key: "", value: "lost"}}
+	if m := e.metadata(); !reflect.DeepEqual(m, map[string]string{"title": "T"}) {
+		t.Fatalf("metadata %v", m)
+	}
+}
+
+// Book Info writes the metadata and contents into the book, which opens
+// again where it was, as DjVuLibre reads it.
+func TestEditBookInfo(t *testing.T) {
+	src := testFile(t)
+	data, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "book.djvu")
+	os.WriteFile(path, data, 0o644)
+	v, tt, pump := newTestViewer(t)
+	v.open(path)
+	pump()
+	v.goTo(4)
+	pump()
+	if err := tt.Click("Book Info…"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	v.editor.fields[0].value = "Маленькая книжка"
+	v.editor.fields[1].value = "А. Р. Лурия"
+	for range 2 {
+		if err := tt.Click("Add Page 5"); err != nil {
+			t.Fatalf("%v: %q", err, tt.Texts())
+		}
+	}
+	v.editor.entries[0].title = "Замысел"
+	v.editor.entries[1].title, v.editor.entries[1].page = "Дальше", 7
+	tt.Frame()
+	if err := tt.Click("Indent entry 2"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click("Save"); err != nil {
+		t.Fatal(err)
+	}
+	pump()
+	for v.editor.saving || v.loading {
+		pump()
+	}
+	if v.editor.err != nil || v.editor.open {
+		t.Fatalf("saving: %v, open %v", v.editor.err, v.editor.open)
+	}
+	want := []*godjvu.Bookmark{{Title: "Замысел", URL: "#5", Children: []*godjvu.Bookmark{{Title: "Дальше", URL: "#7"}}}}
+	if got := v.outline(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("outline %v", got)
+	}
+	meta, _ := v.doc.Metadata()
+	if meta["title"] != "Маленькая книжка" || meta["author"] != "А. Р. Лурия" || len(meta) != 2 {
+		t.Fatalf("metadata %v", meta)
+	}
+	if v.page != 4 {
+		t.Fatalf("reopened at page %d", v.page+1)
+	}
+	if _, err := exec.LookPath("djvused"); err == nil {
+		out, err := exec.Command("djvused", path, "-e", "print-outline").Output()
+		if err != nil || !strings.Contains(string(out), "#7") {
+			t.Fatalf("djvused reads %q, %v", out, err)
+		}
 	}
 }
