@@ -1,0 +1,505 @@
+package main
+
+import (
+	"fmt"
+	"image"
+	"image/png"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"djvu-viewer/godjvu"
+	"djvu-viewer/library"
+	"djvu-viewer/wordlist"
+
+	"github.com/egoist/mygo/ui"
+)
+
+func testFile(t *testing.T) string {
+	path := os.Getenv("DJVU_TEST_FILE")
+	if path == "" {
+		t.Skip("set DJVU_TEST_FILE to a .djvu file")
+	}
+	return path
+}
+
+// newTestViewer returns a viewer whose main-thread work runs as the test
+// pumps it, with pump, which runs that work and redraws until nothing is left.
+func newTestViewer(t *testing.T) (*viewer, *ui.Tester, func()) {
+	work := make(chan func(), 16)
+	v := newViewer()
+	v.post = func(fn func()) { work <- fn }
+	dir := t.TempDir()
+	v.store = wordlist.OpenFile(filepath.Join(dir, "words.json"))
+	v.library = library.OpenFile(filepath.Join(dir, "library.json"))
+	tt := ui.NewTester(v.view, 900, 1000)
+	// pump runs posted work and redraws until nothing renders.
+	pump := func() {
+		deadline := time.After(60 * time.Second)
+		for {
+			tt.Frame()
+			if !v.loading && !v.busy && !v.booklet.making && len(work) == 0 {
+				return
+			}
+			select {
+			case fn := <-work:
+				fn()
+			case <-deadline:
+				t.Fatal("rendering did not finish")
+			}
+		}
+	}
+	return v, tt, pump
+}
+
+// testViewer opens DJVU_TEST_FILE in a test viewer.
+func testViewer(t *testing.T) (*viewer, *ui.Tester, func()) {
+	path := testFile(t)
+	v, tt, pump := newTestViewer(t)
+	v.open(path)
+	pump()
+	if v.openErr != nil {
+		t.Fatal(v.openErr)
+	}
+	return v, tt, pump
+}
+
+func TestViewerShowsPages(t *testing.T) {
+	v, tt, pump := testViewer(t)
+	if !tt.HasText("1 / ") {
+		t.Fatalf("no page counter, texts %q", tt.Texts())
+	}
+	if _, ok := tt.Access("Page 1"); !ok {
+		t.Fatal("page 1 not shown")
+	}
+	if out := os.Getenv("DJVU_TEST_SHOT"); out != "" {
+		f, err := os.Create(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		if err := png.Encode(f, tt.Image()); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := tt.Click("Next page"); err != nil {
+		t.Fatal(err)
+	}
+	pump()
+	if v.page != 1 {
+		t.Fatalf("page %d after Next page", v.page)
+	}
+	if _, ok := tt.Access("Page 2"); !ok {
+		t.Fatal("page 2 not shown")
+	}
+
+	if err := tt.Click("Fit Width"); err != nil {
+		t.Fatal(err)
+	}
+	pump()
+	k := v.keyFor(v.page, v.slots(), 900, 1000)
+	r := v.cache[k]
+	if r == nil || r.err != nil {
+		t.Fatalf("fit width rendering %+v", r)
+	}
+	if r.w < 800 {
+		t.Errorf("fit width shows the page %v DIPs wide in a 900-DIP window", r.w)
+	}
+}
+
+func TestDropFileOnWindow(t *testing.T) {
+	path := testFile(t)
+	v, tt, pump := newTestViewer(t)
+	pump()
+
+	tt.DropFiles(450, 500, "/tmp/notes.txt")
+	pump()
+	if v.doc != nil || !tt.HasText("notes.txt is not a DjVu file") {
+		t.Fatalf("dropping a text file: doc %v, texts %q", v.doc, tt.Texts())
+	}
+
+	if !tt.DropFiles(450, 500, path) {
+		t.Fatal("the window did not take the dropped book")
+	}
+	pump()
+	if v.doc == nil || v.openErr != nil {
+		t.Fatalf("dropped book not open: %v", v.openErr)
+	}
+	if _, ok := tt.Access("Page 1"); !ok {
+		t.Fatal("page 1 not shown after the drop")
+	}
+}
+
+func TestTwoPagesWithCoverAlone(t *testing.T) {
+	v, tt, pump := testViewer(t)
+	v.layoutName = layoutNames[coverAlone]
+	pump()
+	if !tt.HasText("1 / ") {
+		t.Fatalf("cover not alone, texts %q", tt.Texts())
+	}
+	if err := tt.Click("Next page"); err != nil {
+		t.Fatal(err)
+	}
+	pump()
+	for _, label := range []string{"Page 2", "Page 3"} {
+		if _, ok := tt.Access(label); !ok {
+			t.Errorf("%s not shown, texts %q", label, tt.Texts())
+		}
+	}
+	if !tt.HasText("2–3 / ") {
+		t.Errorf("counter, texts %q", tt.Texts())
+	}
+
+	// Pairing from the first page moves the spread to 1–2.
+	v.layoutName = layoutNames[twoPages]
+	pump()
+	if v.page != 0 || !tt.HasText("1–2 / ") {
+		t.Errorf("after switching to two pages: page %d, texts %q", v.page, tt.Texts())
+	}
+}
+
+func TestBookletDialog(t *testing.T) {
+	v, tt, pump := testViewer(t)
+	if err := tt.Click("Booklet…"); err != nil {
+		t.Fatal(err)
+	}
+	pump()
+	sheets := (v.doc.PageCount() + 3) / 4
+	if want := fmt.Sprintf("%d pages on %d sheets", v.doc.PageCount(), sheets); !tt.HasText(want) {
+		t.Fatalf("no %q, texts %q", want, tt.Texts())
+	}
+
+	out := filepath.Join(t.TempDir(), "booklet.pdf")
+	made := false
+	v.makeBooklet(out, func() { made = true })
+	pump()
+	if !made || v.booklet.err != nil || v.booklet.open {
+		t.Fatalf("made %v, err %v, dialog open %v", made, v.booklet.err, v.booklet.open)
+	}
+	if fi, err := os.Stat(out); err != nil || fi.Size() == 0 {
+		t.Fatalf("booklet file: %v", err)
+	}
+}
+
+// Dragging across a page's words selects them, ⌘C copies them, a click
+// clears the selection, a double click selects a word, ⌘A the page, and
+// the page's menu copies.
+func TestSelectAndCopy(t *testing.T) {
+	v, tt, pump := testViewer(t)
+	page := -1
+	for i := range v.doc.PageCount() {
+		if len(v.wordsOf(i)) >= 12 {
+			page = i
+			break
+		}
+	}
+	if page < 0 {
+		t.Skip("the book has no text")
+	}
+	v.goTo(page)
+	pump()
+	box, ok := tt.Find(fmt.Sprintf("Page %d", page+1))
+	if !ok {
+		t.Fatal("page not shown")
+	}
+	info, err := v.doc.PageInfo(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := box.W / float32(info.Width)
+	ws := v.wordsOf(page)
+	at := func(i int) (float32, float32) {
+		b := ws[i].Box
+		return box.X + float32(b.Min.X+b.Max.X)/2*s, box.Y + float32(b.Min.Y+b.Max.Y)/2*s
+	}
+
+	from, to := 2, 10
+	x, y := at(from)
+	tt.Press(x, y)
+	tt.Move(x+10, y+2)
+	x, y = at(to)
+	tt.Move(x, y)
+	tt.Release(x, y)
+	tt.Key(ui.Cmd, ui.KeyC)
+	if want := selectedText(ws, from, to); tt.Clipboard() != want {
+		t.Fatalf("dragging over words %d to %d copied %q, want %q", from, to, tt.Clipboard(), want)
+	}
+
+	x, y = at(5)
+	tt.ClickAt(x, y)
+	if v.sel.active {
+		t.Fatal("a click left the selection")
+	}
+
+	// Past the double-click interval, so that the click above doesn't
+	// count with these.
+	tt.Advance(time.Second)
+	tt.ClickAt(x, y)
+	tt.ClickAt(x, y)
+	if f, l := v.sel.span(); !v.sel.active || f != 5 || l != 5 {
+		t.Fatalf("a double click selected %+v, want word 5", v.sel)
+	}
+	tt.RightClickAt(x, y)
+	if err := tt.ChooseMenuItem("Copy"); err != nil {
+		t.Fatal(err)
+	}
+	if tt.Clipboard() != ws[5].Text {
+		t.Fatalf("Copy copied %q, want %q", tt.Clipboard(), ws[5].Text)
+	}
+
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Key(ui.Cmd, ui.KeyC)
+	if want := selectedText(ws, 0, len(ws)-1); tt.Clipboard() != want {
+		t.Fatalf("⌘A copied %q, want the page", tt.Clipboard())
+	}
+	tt.Key(0, ui.KeyEscape)
+	if v.sel.active {
+		t.Fatal("Escape left the selection")
+	}
+}
+
+func TestSelectedText(t *testing.T) {
+	ws := []godjvu.Word{
+		{Text: "a", Line: 0}, {Text: "b", Line: 0}, {Text: "c", Line: 1}, {Text: "d", Line: 1},
+	}
+	if got := selectedText(ws, 1, 3); got != "b\nc d" {
+		t.Errorf("got %q", got)
+	}
+	ws[0].Box, ws[1].Box = image.Rect(0, 0, 5, 5), image.Rect(8, 1, 12, 6)
+	ws[2].Box, ws[3].Box = image.Rect(0, 10, 4, 15), image.Rect(6, 10, 9, 14)
+	if got := highlights(ws, 0, 2); len(got) != 2 || got[0] != image.Rect(0, 0, 12, 6) || got[1] != ws[2].Box {
+		t.Errorf("highlights %v", got)
+	}
+	if i := nearestWord(ws, 13, 3); i != 1 {
+		t.Errorf("nearest to the right of b is %d", i)
+	}
+	if i := nearestWord(ws, 2, 9); i != 2 {
+		t.Errorf("nearest just above c is %d", i)
+	}
+}
+
+// textPage opens the test book at its first page with at least n words,
+// and returns where the page is in the window and its words' centers.
+func textPage(t *testing.T, n int) (*viewer, *ui.Tester, int, func(i int) (float32, float32)) {
+	v, tt, pump := testViewer(t)
+	page := -1
+	for i := range v.doc.PageCount() {
+		if len(v.wordsOf(i)) >= n {
+			page = i
+			break
+		}
+	}
+	if page < 0 {
+		t.Skip("the book has no text")
+	}
+	v.goTo(page)
+	pump()
+	box, ok := tt.Find(fmt.Sprintf("Page %d", page+1))
+	if !ok {
+		t.Fatal("page not shown")
+	}
+	info, err := v.doc.PageInfo(page)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := box.W / float32(info.Width)
+	ws := v.wordsOf(page)
+	return v, tt, page, func(i int) (float32, float32) {
+		b := ws[i].Box
+		return box.X + float32(b.Min.X+b.Max.X)/2*s, box.Y + float32(b.Min.Y+b.Max.Y)/2*s
+	}
+}
+
+// A long press of a finger on a word opens Save Word with the word and its
+// sentence; saving keeps it, and the Words dialog lists and deletes it. A
+// mouse's long press does nothing: the desktop double-clicks.
+func TestTouchLongPressSavesWord(t *testing.T) {
+	v, tt, page, at := textPage(t, 100)
+	ws := v.wordsOf(page)
+	// A word of letters, alone under its center.
+	i := -1
+	for k := 10; k < len(ws) && i < 0; k++ {
+		c := ws[k].Box.Min.Add(ws[k].Box.Max).Div(2)
+		if len([]rune(wordlist.CleanWord(ws[k].Text))) >= 4 && wordAt(ws, c.X, c.Y) == k {
+			i = k
+		}
+	}
+	if i < 0 {
+		t.Skip("no clear word on the page")
+	}
+	x, y := at(i)
+	tt.Press(x, y)
+	tt.Advance(longPress + 50*time.Millisecond)
+	tt.Release(x, y)
+	if v.saving.open || v.sel.active {
+		t.Fatal("a mouse's long press opened Save Word")
+	}
+	tt.Advance(time.Second)
+	tt.UsePointer(ui.PointerTouch, 0.5)
+	tt.Press(x, y)
+	tt.Advance(longPress + 50*time.Millisecond)
+	tt.Release(x, y)
+	tt.UsePointer(ui.PointerMouse, 0)
+	if !v.saving.open {
+		t.Fatal("a finger's long press did not open Save Word")
+	}
+	want := wordlist.CleanWord(ws[i].Text)
+	if v.saving.Word != want || !strings.Contains(strings.Join(strings.Fields(v.saving.Sentence), " "), want) {
+		t.Fatalf("Save Word has %q in %q, want %q", v.saving.Word, v.saving.Sentence, want)
+	}
+	if v.saving.Page != page+1 || v.saving.Book == "" {
+		t.Fatalf("source %q page %d", v.saving.Book, v.saving.Page)
+	}
+	v.saving.Translation = "  a test  "
+	tt.Frame()
+	if err := tt.Click("Save"); err != nil {
+		t.Fatal(err)
+	}
+	if v.saving.open {
+		t.Fatal("Save left the dialog open")
+	}
+	all, err := v.store.All()
+	if err != nil || len(all) != 1 || all[0].Word != want || all[0].Translation != "a test" {
+		t.Fatalf("saved %+v, %v", all, err)
+	}
+
+	if err := tt.Click("Words"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText(want) {
+		t.Fatalf("the Words dialog does not list %q: %q", want, tt.Texts())
+	}
+	if err := tt.Click("Delete " + want); err != nil {
+		t.Fatal(err)
+	}
+	if all, _ := v.store.All(); len(all) != 0 {
+		t.Fatalf("Delete left %+v", all)
+	}
+}
+
+// A double click selects a word and ⌘S saves it, as on the desktop.
+func TestDoubleClickThenSave(t *testing.T) {
+	v, tt, page, at := textPage(t, 12)
+	x, y := at(4)
+	tt.ClickAt(x, y)
+	tt.ClickAt(x, y)
+	tt.Key(ui.Cmd, ui.KeyS)
+	ws := v.wordsOf(page)
+	if want := wordlist.CleanWord(ws[4].Text); !v.saving.open || (want != "" && v.saving.Word != want) {
+		t.Fatalf("open %v, word %q, want %q", v.saving.open, v.saving.Word, want)
+	}
+}
+
+// ⌘S saves the selection, a phrase across words.
+func TestSaveSelection(t *testing.T) {
+	v, tt, page, at := textPage(t, 12)
+	x, y := at(3)
+	tt.Press(x, y)
+	tt.Move(x+10, y)
+	x, y = at(4)
+	tt.Move(x, y)
+	tt.Release(x, y)
+	tt.Key(ui.Cmd, ui.KeyS)
+	ws := v.wordsOf(page)
+	if want := wordlist.CleanWord(wordlist.Join(tokens(ws)[3:5])); !v.saving.open || v.saving.Word != want {
+		t.Fatalf("⌘S: open %v, word %q, want %q", v.saving.open, v.saving.Word, want)
+	}
+}
+
+func TestTrimPageNumbers(t *testing.T) {
+	ws := []godjvu.Word{{Text: "12", Line: 0}, {Text: "a", Line: 1}, {Text: "b", Line: 1}, {Text: "7", Line: 2}, {Text: "13", Line: 3}}
+	got := trimPageNumbers(ws)
+	if len(got) != 3 || got[0].Text != "a" || got[2].Text != "7" {
+		t.Errorf("got %v", got)
+	}
+	if got := trimPageNumbers(ws[1:3]); len(got) != 2 {
+		t.Errorf("a page without numbers lost words: %v", got)
+	}
+}
+
+// Headings and other short lines without punctuation end sentences; a
+// paragraph's short last line does not.
+func TestTokensBreakAtHeadings(t *testing.T) {
+	line := func(n, x0, x1 int, texts ...string) []godjvu.Word {
+		var ws []godjvu.Word
+		step := (x1 - x0) / len(texts)
+		for i, s := range texts {
+			ws = append(ws, godjvu.Word{Text: s, Line: n, Box: image.Rect(x0+i*step, 10*n, x0+(i+1)*step-2, 10*n+8)})
+		}
+		return ws
+	}
+	var ws []godjvu.Word
+	ws = append(ws, line(0, 300, 400, "Замысел")...)
+	ws = append(ws, line(1, 0, 400, "Эта", "маленькая", "книжка", "о")...)
+	ws = append(ws, line(2, 0, 400, "большой", "памяти", "имеет", "длинную")...)
+	ws = append(ws, line(3, 0, 120, "историю.")...)
+	ws = append(ws, line(4, 0, 400, "Потом", "были", "другие", "книги.")...)
+	ts := tokens(ws)
+	if got := wordlist.Sentence(ts, 6, 6); got != "Эта маленькая книжка о большой памяти имеет длинную историю." {
+		t.Errorf("got %q", got)
+	}
+	if !ts[0].Break || ts[9].Break {
+		t.Errorf("breaks: heading %v, paragraph end %v", ts[0].Break, ts[9].Break)
+	}
+}
+
+// A book opens again at the page it was left at, from the start screen's
+// list of recent books, which can drop it.
+func TestRecentBooks(t *testing.T) {
+	v, tt, pump := testViewer(t)
+	v.goTo(5)
+	pump()
+	path := v.path
+
+	w, tt, pump := newTestViewer(t)
+	w.library, w.recent = v.library, nil
+	pump()
+	title := bookTitle(path)
+	if !tt.HasText(title) || !tt.HasText(fmt.Sprintf("page 6 of %d", v.doc.PageCount())) {
+		t.Fatalf("the start screen does not list the book: %q", tt.Texts())
+	}
+	if err := tt.Click(title); err != nil {
+		t.Fatal(err)
+	}
+	pump()
+	if w.doc == nil || w.page != 5 {
+		t.Fatalf("opened at page %d", w.page)
+	}
+
+	x, xt, xpump := newTestViewer(t)
+	x.library, x.recent = v.library, nil
+	xpump()
+	if err := xt.RightClick(title); err != nil {
+		t.Fatal(err)
+	}
+	if err := xt.ChooseMenuItem("Remove from Recent"); err != nil {
+		t.Fatal(err)
+	}
+	xpump()
+	if xt.HasText(title) {
+		t.Fatal("Remove from Recent left the book")
+	}
+}
+
+// With a menu bar, ⌘C and ⌘A come as the menus' edit commands.
+func TestEditCommands(t *testing.T) {
+	v, tt, page, at := textPage(t, 12)
+	ws := v.wordsOf(page)
+	x, y := at(2)
+	tt.ClickAt(x, y)
+	tt.Advance(time.Second)
+	tt.ClickAt(x, y)
+	tt.ClickAt(x, y)
+	tt.Command("copy")
+	if tt.Clipboard() != ws[2].Text {
+		t.Fatalf("copy copied %q, want %q", tt.Clipboard(), ws[2].Text)
+	}
+	tt.Command("selectAll")
+	tt.Command("copy")
+	if want := selectedText(ws, 0, len(ws)-1); tt.Clipboard() != want {
+		t.Fatal("selectAll did not select the page")
+	}
+}

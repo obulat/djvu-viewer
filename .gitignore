@@ -1,0 +1,4 @@
+/djvu-viewer
+*.test
+*.png
+.claude/

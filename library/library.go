@@ -1,0 +1,142 @@
+// Package library remembers the books opened lately and the page each was
+// left at. It holds no UI and nothing of one platform.
+package library
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"time"
+)
+
+// Book is a book opened lately.
+type Book struct {
+	Path  string `json:"path"`
+	Title string `json:"title"`
+	// Page is where the reader left it, counted from 0, of Pages.
+	Page   int       `json:"page"`
+	Pages  int       `json:"pages"`
+	Opened time.Time `json:"opened"`
+}
+
+// MaxBooks is how many books the list keeps.
+const MaxBooks = 30
+
+// File is the list kept in one JSON file. It is safe from any goroutine.
+type File struct {
+	path string
+	mu   sync.Mutex
+}
+
+// OpenFile returns the list in the file at path, which need not exist yet.
+func OpenFile(path string) *File { return &File{path: path} }
+
+type fileFormat struct {
+	Version int    `json:"version"`
+	Books   []Book `json:"books"`
+}
+
+func (f *File) load() ([]Book, error) {
+	data, err := os.ReadFile(f.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var ff fileFormat
+	if err := json.Unmarshal(data, &ff); err != nil {
+		return nil, fmt.Errorf("library: %s: %w", f.path, err)
+	}
+	if ff.Version > 1 {
+		return nil, fmt.Errorf("library: %s is version %d, newer than this app", f.path, ff.Version)
+	}
+	return ff.Books, nil
+}
+
+// save writes books to a temporary file and renames it over the old.
+func (f *File) save(books []Book) error {
+	data, err := json.MarshalIndent(fileFormat{Version: 1, Books: books}, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(f.path), 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(f.path), ".library-*.json")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), f.path)
+}
+
+// Recent returns the books, the last opened first.
+func (f *File) Recent() ([]Book, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.load()
+}
+
+// Opened puts the book at path first, as opened now, with its title and
+// page count, and returns it with the page it was left at.
+func (f *File) Opened(path, title string, pages int) (Book, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	books, err := f.load()
+	if err != nil {
+		return Book{}, err
+	}
+	b := Book{Path: path}
+	if i := slices.IndexFunc(books, func(x Book) bool { return x.Path == path }); i >= 0 {
+		b = books[i]
+		books = slices.Delete(books, i, i+1)
+	}
+	b.Title, b.Pages, b.Opened = title, pages, time.Now()
+	if b.Page >= pages {
+		b.Page = 0
+	}
+	books = append([]Book{b}, books...)
+	if len(books) > MaxBooks {
+		books = books[:MaxBooks]
+	}
+	return b, f.save(books)
+}
+
+// SetPage records the page the book at path is at, if it is in the list.
+func (f *File) SetPage(path string, page int) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	books, err := f.load()
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(books, func(x Book) bool { return x.Path == path })
+	if i < 0 || books[i].Page == page {
+		return nil
+	}
+	books[i].Page = page
+	return f.save(books)
+}
+
+// Remove takes the book at path off the list.
+func (f *File) Remove(path string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	books, err := f.load()
+	if err != nil {
+		return err
+	}
+	return f.save(slices.DeleteFunc(books, func(x Book) bool { return x.Path == path }))
+}

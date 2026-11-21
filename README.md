@@ -1,0 +1,70 @@
+# DjVu Viewer
+
+A DjVu reader in Go. The window is native UI from [MyGo](https://github.com/egoist/mygo); pages are rendered by `godjvu`, a pure-Go decoder written from the DjVu specification. It builds without cgo.
+
+## Requirements
+
+- Go 1.27.3+
+- To run the tests only: DjVuLibre's command-line tools, which they compare against (`brew install djvulibre`).
+
+## Run
+
+```bash
+go run . path/to/book.djvu
+```
+
+Or start it without a file and press ⌘O, or drop a book on the window.
+
+## Recent books
+
+Books open again at the page they were left at. Without a book, the window lists the books opened lately: click one to open it, or right-click it to remove it from the list. **File › Open Recent** and the app's Dock menu list them too. The list and the pages are kept in `library.json`, beside the saved words, by package `library`, which like `wordlist` has no UI or platform code.
+
+| Keys | Action |
+|---|---|
+| → / Space, ← / ⇧Space | Next, previous page |
+| Home, End | First, last page |
+| ⌘= / ⌘− | Zoom in, out |
+| ⌘0 / ⌘9 | Fit page, fit width |
+| ⌘C, ⌘A, Esc | Copy the selected text, select the page's text, clear the selection |
+| Double-click, then ⌘S | Select a word, then save it |
+
+The Layout menu shows one page, two pages side by side (1–2, 3–4, …), or two pages with the cover alone (1, 2–3, 4–5, …).
+
+## Selecting text
+
+Books with a hidden text layer, which OCR adds to most scans sold or shared as DjVu, let you select words. Drag across the page to select from one word to another in reading order, or double-click a word. ⌘C or the page's context menu copies the selection, with a space between words and a newline between lines. A click clears the selection. A book without a text layer has nothing to select. The text is the scan's OCR, errors and all.
+
+## Saving words
+
+Double-click a word, or select a word or phrase, then press ⌘S or choose **Save Word…** from the page's context menu. With a finger or a pen, as on a phone or a touch screen, holding a word for about half a second saves it too; a mouse or touchpad press never does, so it stays free for selecting. The dialog fills in:
+- the word, without the punctuation around it;
+- the sentence it's in, reaching onto the next or previous page where it runs on, with words hyphenated across lines joined;
+- the book and page.
+
+Everything is editable, since OCR makes mistakes. Translation and Note are yours to fill in.
+
+**Words** in the toolbar lists the saved words, newest first. **Show** goes to a word's page in the open book, and **Delete** removes it. **Export for Anki…** writes a text file that Anki and AnkiDroid import with File › Import. Its fields are Word, Translation, Sentence (the word in bold), Note and Source.
+
+The words are kept in `words.json` in the app's data folder: `~/Library/Application Support/DjVu Viewer/` on macOS. Package `wordlist` holds them, with no UI or platform code, so a dictionary, a database or a phone app can build on it.
+
+## Booklets
+
+**Booklet…** lays the book out for printing as a booklet: two pages on each side of a landscape A4 or Letter sheet, ordered so that the stack of sheets, folded in half, reads in sequence. A long book can be split into signatures of 16, 32 or 48 pages, which are folded separately and stacked.
+
+**Print…** opens the booklet PDF in Preview: print it with Two-Sided on and Short-Edge binding. **Save PDF…** saves it instead. Pages are printed at up to 300 DPI, so a booklet is roughly half a megabyte per page.
+
+## Test
+
+The tests need a real book, since none ships with the repository:
+
+```bash
+DJVU_TEST_FILE=path/to/book.djvu DJVU_CORPUS=path/to/books go test ./...
+```
+
+`DJVU_CORPUS` adds the decoder's comparisons over a whole library; see `godjvu/README.md`.
+
+`DJVU_TEST_SHOT=out.png` also saves the viewer's first frame.
+
+## License
+
+The app doesn't link DjVuLibre, so its GPL doesn't bind a build of it. `godjvu` was written without reading DjVuLibre's source (see `godjvu/README.md`); the tests only run DjVuLibre's command-line tools to compare output.
