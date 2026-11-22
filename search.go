@@ -242,6 +242,8 @@ func (v *viewer) showHit(i int) {
 	v.goTo(h.page)
 	if v.ebook == nil {
 		v.sel = selection{page: h.page, anchor: h.from, focus: h.to, active: true}
+	} else {
+		v.pageRune = h.from // the page holding the hit
 	}
 }
 

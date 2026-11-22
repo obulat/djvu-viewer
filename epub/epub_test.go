@@ -142,6 +142,9 @@ func TestEPUB3(t *testing.T) {
 	if sp := bl[9].Spans; len(sp) != 3 || sp[1].Link != "https://example.com/x" {
 		t.Errorf("web link %+v", sp)
 	}
+	if w, h, err := b.ImageSize(bl[6].Image); err != nil || w != 4 || h != 3 {
+		t.Errorf("image size %dx%d, %v", w, h, err)
+	}
 	img, err := b.Image(bl[6].Image)
 	if err != nil || img.Bounds().Dx() != 4 {
 		t.Errorf("image %v, %v", img, err)

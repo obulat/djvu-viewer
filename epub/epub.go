@@ -460,6 +460,27 @@ func (b *Book) addMeta(field, v string) {
 	}
 }
 
+// ImageSize returns the size of the picture in the book's file name,
+// reading no more of it than its header.
+func (b *Book) ImageSize(name string) (int, int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	f := b.files[name]
+	if f == nil || b.zip == nil {
+		return 0, 0, fmt.Errorf("epub: no %s in the book", name)
+	}
+	r, err := f.Open()
+	if err != nil {
+		return 0, 0, err
+	}
+	defer r.Close()
+	cfg, _, err := image.DecodeConfig(r)
+	if err != nil {
+		return 0, 0, fmt.Errorf("epub: %s: %w", name, err)
+	}
+	return cfg.Width, cfg.Height, nil
+}
+
 // Image decodes the picture in the book's file name.
 func (b *Book) Image(name string) (image.Image, error) {
 	b.mu.Lock()

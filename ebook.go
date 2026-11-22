@@ -51,6 +51,7 @@ func (v *viewer) goToBlock(block int) {
 	b := v.ebook
 	block = max(0, min(block, len(b.Blocks)-1))
 	v.setPage(block)
+	v.pageRune = 0
 	v.jump = block
 	v.lines.ScrollTo(block, ui.Start)
 }
@@ -110,6 +111,7 @@ func (v *viewer) ebookView(c *ui.Context) {
 	case first != v.firstShown:
 		v.firstShown = first
 		v.setPage(first)
+		v.pageRune = 0
 		c.Invalidate()
 	}
 }
@@ -232,9 +234,9 @@ func (v *viewer) followEbook(link string) {
 	v.confirmURL = web
 }
 
-// ebookPicture shows a picture of the book at most col wide, decoding it
-// on a goroutine the first time.
-func (v *viewer) ebookPicture(c *ui.Context, name string, col float32) {
+// picture returns a picture of the book, decoding it on a goroutine the
+// first time.
+func (v *viewer) picture(name string) *picture {
 	p := v.pictures[name]
 	if p == nil {
 		p = &picture{loading: true}
@@ -253,6 +255,26 @@ func (v *viewer) ebookPicture(c *ui.Context, name string, col float32) {
 			})
 		}()
 	}
+	return p
+}
+
+// ebookPictureSized shows a picture of the book w×h DIPs.
+func (v *viewer) ebookPictureSized(c *ui.Context, name string, w, h float32) {
+	p := v.picture(name)
+	ui.Row(c).Justify(ui.Center).Height(h).Children(func() {
+		box := ui.Box(c).Size(w, h)
+		switch {
+		case p.loading:
+			box.Center().Children(func() { ui.Spinner(c) })
+		case p.bitmap != nil:
+			box.Draw(func(pt *ui.Painter, r ui.Rect) { pt.Image(p.bitmap, r, ui.FillBox) })
+		}
+	})
+}
+
+// ebookPicture shows a picture of the book at most col wide.
+func (v *viewer) ebookPicture(c *ui.Context, name string, col float32) {
+	p := v.picture(name)
 	switch {
 	case p.loading:
 		ui.Box(c).Size(col, col*0.6).Center().Children(func() { ui.Spinner(c) })
@@ -347,6 +369,12 @@ func (v *viewer) saveEbookWord() {
 	}
 	s := v.ebookSel[0]
 	text := []rune(s.Text)
+	// A paragraph cut across pages: its offsets in the whole of it.
+	if pc, ok := v.pieceIDs[s.ID]; ok && v.ebookLayout() != ebookScroll {
+		text = []rune(v.ebook.Blocks[pc.block].Text())
+		s.Start, s.End = s.Start+pc.from, s.End+pc.from
+		v.setPage(pc.block)
+	}
 	if s.Start < 0 || s.End > len(text) || s.Start >= s.End {
 		return
 	}
@@ -355,10 +383,12 @@ func (v *viewer) saveEbookWord() {
 		word = clean
 	}
 	block := v.page
-	for i, bl := range v.ebook.Blocks {
-		if bl.Text() == s.Text && absInt(i-v.page) < 400 {
-			block = i
-			break
+	if v.ebookLayout() == ebookScroll {
+		for i, bl := range v.ebook.Blocks {
+			if bl.Text() == s.Text && absInt(i-v.page) < 400 {
+				block = i
+				break
+			}
 		}
 	}
 	v.saving = saveForm{open: true, Entry: wordlist.Entry{
@@ -413,10 +443,10 @@ func (v *viewer) ebookShortcuts(c *ui.Context) {
 		v.stepHit(-1)
 	case c.Shortcut(ui.Cmd, ui.KeyS):
 		v.saveEbookWord()
-	case c.Shortcut(0, ui.KeyRight), c.Shortcut(0, ui.KeyPageDown):
-		v.nextSpread()
-	case c.Shortcut(0, ui.KeyLeft), c.Shortcut(0, ui.KeyPageUp):
-		v.prevSpread()
+	case c.Shortcut(0, ui.KeyRight), c.Shortcut(0, ui.KeyPageDown), c.Shortcut(0, ui.KeySpace) && v.ebookLayout() != ebookScroll:
+		v.turnPage(1)
+	case c.Shortcut(0, ui.KeyLeft), c.Shortcut(0, ui.KeyPageUp), c.Shortcut(ui.Shift, ui.KeySpace) && v.ebookLayout() != ebookScroll:
+		v.turnPage(-1)
 	case c.Shortcut(0, ui.KeyHome):
 		v.goTo(0)
 	case c.Shortcut(0, ui.KeyEnd):

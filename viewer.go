@@ -88,6 +88,14 @@ type viewer struct {
 	// the text selected in the one shown, as of the last frame.
 	textSize float32
 	ebookSel []ui.SelectedText
+	// ebookLayoutName is how reflowed books show, of ebookLayouts; paged
+	// is the one shown cut into pages, ebookAt its page shown, and
+	// pieceIDs the paragraphs shown by their elements' IDs, as the
+	// selection names them.
+	ebookLayoutName string
+	paged           *pagination
+	ebookAt         pageAt
+	pieceIDs        map[uint64]piece
 
 	// busy is set while a page renders, of the book rendering.
 	busy      bool
@@ -129,9 +137,10 @@ type viewer struct {
 
 func newViewer() *viewer {
 	v := &viewer{
-		layoutName: layoutNames[single],
-		engines:    ocr.Engines,
-		textSize:   defaultText,
+		layoutName:      layoutNames[single],
+		engines:         ocr.Engines,
+		textSize:        defaultText,
+		ebookLayoutName: ebookLayouts[ebookSingle],
 	}
 	v.tab = newTab("")
 	v.tabs = []*tab{v.tab}
@@ -501,6 +510,11 @@ func (v *viewer) view(c *ui.Context) {
 	}
 	v.unloadOld()
 	v.rememberTabs()
+	if v.ebook != nil && v.ebookLayout() != ebookScroll {
+		// The page shown, before the toolbar counts it.
+		w, h, _ := v.ebookPageSize()
+		v.ebookAt = v.pageOfBlock(v.paginate(w, h), v.page, v.pageRune)
+	}
 	if v.doc != nil {
 		if l := v.layout(); l != v.shownLayout {
 			// Rows of other spreads: back to the one read.
@@ -548,9 +562,12 @@ func (v *viewer) view(c *ui.Context) {
 				if v.panel != panelNone {
 					v.sidebar(c)
 				}
-				if v.ebook != nil {
+				switch {
+				case v.ebook != nil && v.ebookLayout() == ebookScroll:
 					v.ebookView(c)
-				} else {
+				case v.ebook != nil:
+					v.ebookPagesView(c)
+				default:
 					v.pageList(c)
 				}
 			})
@@ -752,12 +769,16 @@ func (v *viewer) toolbar(c *ui.Context) {
 			v.pageButtons(c, paged)
 		}
 		ui.Spacer(c)
-		ui.Select(c.Key("layout"), &v.layoutName, layoutNames).Label("Layout").Disabled(!paged)
-		if ui.Button(c.Key("fitpage"), "Fit Page").Disabled(!paged || v.mode == fitPage).Clicked() {
-			v.mode = fitPage
-		}
-		if ui.Button(c.Key("fitwidth"), "Fit Width").Disabled(!paged || v.mode == fitWidth).Clicked() {
-			v.mode = fitWidth
+		if v.ebook != nil {
+			ui.Select(c.Key("ebook-layout"), &v.ebookLayoutName, ebookLayouts).Label("Layout")
+		} else {
+			ui.Select(c.Key("layout"), &v.layoutName, layoutNames).Label("Layout").Disabled(!paged)
+			if ui.Button(c.Key("fitpage"), "Fit Page").Disabled(!paged || v.mode == fitPage).Clicked() {
+				v.mode = fitPage
+			}
+			if ui.Button(c.Key("fitwidth"), "Fit Width").Disabled(!paged || v.mode == fitWidth).Clicked() {
+				v.mode = fitWidth
+			}
 		}
 		if ui.Button(c.Key("zoomout"), "−").Label("Zoom out").Width(36).Disabled(!open).Clicked() {
 			v.zoom(1 / zoomStep)
@@ -779,12 +800,22 @@ func (v *viewer) toolbar(c *ui.Context) {
 func (v *viewer) chapterButtons(c *ui.Context) {
 	b := v.ebook
 	ch := v.chapterOf(v.page)
-	if ui.Button(c.Key("prev"), "‹").Label("Previous chapter").Width(36).Disabled(v.page == 0).Clicked() {
-		v.prevSpread()
+	if v.ebookLayout() == ebookScroll {
+		if ui.Button(c.Key("prev"), "‹").Label("Previous chapter").Width(36).Disabled(v.page == 0).Clicked() {
+			v.prevSpread()
+		}
+		ui.Textf(c, "Chapter %d / %d", ch+1, len(b.Chapters)).MinWidth(110)
+		if ui.Button(c.Key("next"), "›").Label("Next chapter").Width(36).Disabled(ch >= len(b.Chapters)-1).Clicked() {
+			v.nextSpread()
+		}
+		return
 	}
-	ui.Textf(c, "Chapter %d / %d", ch+1, len(b.Chapters)).MinWidth(110)
-	if ui.Button(c.Key("next"), "›").Label("Next chapter").Width(36).Disabled(ch >= len(b.Chapters)-1).Clicked() {
-		v.nextSpread()
+	if ui.Button(c.Key("prev"), "‹").Label("Previous page").Width(36).Clicked() {
+		v.turnPage(-1)
+	}
+	ui.Textf(c, "%s · Ch. %d / %d", v.pageLabel(), ch+1, len(b.Chapters)).MinWidth(150)
+	if ui.Button(c.Key("next"), "›").Label("Next page").Width(36).Clicked() {
+		v.turnPage(1)
 	}
 }
 

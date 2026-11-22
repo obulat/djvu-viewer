@@ -53,8 +53,10 @@ type tab struct {
 	ebook    *epub.Book
 	lines    ui.ListState
 	pictures map[string]*picture
-	// firstShown is the first block shown when the reader last scrolled.
+	// firstShown is the first block shown when the reader last scrolled;
+	// pageRune the rune of the block read that the page shown holds.
 	firstShown int
+	pageRune   int
 
 	// used is when the tab was last shown, of the viewer's count.
 	used int
