@@ -36,7 +36,7 @@ func (v *viewer) startScreen(c *ui.Context) {
 	t := c.Theme()
 	books := v.recentBooks()
 	ui.Column(c).Grow(1).Center().Padding(24).Gap(16).Children(func() {
-		ui.Text(c, "Open a DjVu book with ⌘O, or drop one here.").TextColor(t.TextMuted)
+		ui.Text(c, "Open a DjVu or PDF book with ⌘O, or drop one here.").TextColor(t.TextMuted)
 		if len(books) == 0 {
 			return
 		}

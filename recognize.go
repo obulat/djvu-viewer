@@ -195,7 +195,7 @@ func (v *viewer) recognizeNextIn(t *tab) {
 
 // recognizePage renders a page at most ocrSide pixels long and recognizes
 // it, its words' boxes in the page's pixels.
-func recognizePage(doc *godjvu.Document, page int, s library.Recognition, v *viewer) (*ocr.PageText, error) {
+func recognizePage(doc document, page int, s library.Recognition, v *viewer) (*ocr.PageText, error) {
 	e, err := v.engine(s.Engine)
 	if err != nil {
 		return nil, err

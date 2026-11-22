@@ -195,7 +195,7 @@ func TestDropFileOnWindow(t *testing.T) {
 
 	tt.DropFiles(450, 500, "/tmp/notes.txt")
 	pump()
-	if v.doc != nil || !tt.HasText("notes.txt is not a DjVu file") {
+	if v.doc != nil || !tt.HasText("notes.txt is not a book this app opens") {
 		t.Fatalf("dropping a text file: doc %v, texts %q", v.doc, tt.Texts())
 	}
 
@@ -213,7 +213,7 @@ func TestDropFileOnWindow(t *testing.T) {
 	// Another text file says so, and the book stays.
 	tt.DropFiles(450, 500, "/tmp/more.txt")
 	pump()
-	if _, ok := tt.Access("Page 1"); !ok || v.openErr != nil || !tt.HasText("more.txt is not a DjVu file") {
+	if _, ok := tt.Access("Page 1"); !ok || v.openErr != nil || !tt.HasText("more.txt is not a book this app opens") {
 		t.Fatalf("dropping a text file on a book: err %v, texts %q", v.openErr, tt.Texts())
 	}
 }

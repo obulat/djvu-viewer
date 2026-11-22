@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -248,10 +249,14 @@ func (v *viewer) editorDialog(c *ui.Context) {
 func (v *viewer) saveBook(path string) {
 	e := &v.editor
 	meta, outline := e.metadata(), e.outline()
-	doc := v.doc
+	dj, ok := v.doc.(djvuDocument)
+	if !ok {
+		e.err = errors.New("only DjVu books can be saved")
+		return
+	}
 	e.saving, e.err = true, nil
 	go func() {
-		err := doc.WriteFile(path, godjvu.Changes{Outline: &outline, Metadata: &meta})
+		err := dj.WriteFile(path, godjvu.Changes{Outline: &outline, Metadata: &meta})
 		v.post(func() {
 			e.saving = false
 			if err != nil {

@@ -19,7 +19,7 @@ const maxLoaded = 5
 // path: the document, and all that was read or shown of it.
 type tab struct {
 	path    string
-	doc     *godjvu.Document
+	doc     document
 	loading bool
 	openErr error
 

@@ -28,6 +28,10 @@ The app opens `.djvu` and `.djv` files (`mygo.json` declares them), so a double-
 
 Books open again at the page they were left at. Without a book, the window lists the books opened lately: click one to open it, or right-click it to remove it from the list. **File › Open Recent** and the app's Dock menu list them too. The list and the pages are kept in `library.json`, beside the saved words, by package `library`, which like `wordlist` has no UI or platform code.
 
+## PDF
+
+PDF books open like DjVu ones, drawn by macOS's own PDF engine (CoreGraphics, with PDFKit for the text, contents, links and metadata), called without cgo as the Vision OCR is, in package `pdfdoc`. Pages are measured at 300 dpi, so zooming in draws them sharper. Their text selects, saves and searches; a scanned PDF without text can be recognized as a DjVu scan can. Book Info writes DjVu files alone, so it is off for PDFs. Elsewhere than macOS, `pdfdoc` opens nothing.
+
 ## Tabs
 
 Each book opens in a tab of its own; opening a book that is already open shows its tab. The tab bar appears once there are two. **File ▸ New Tab** (⌘T) shows the recent books, **Close Tab** (⌘W) closes one, and ⌃Tab, ⌃⇧Tab, ⌘⇧] and ⌘⇧[ or ⌘1–⌘9 go between them. Each tab keeps its own page, selection, search and contents.

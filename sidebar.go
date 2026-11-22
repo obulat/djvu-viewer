@@ -170,10 +170,7 @@ func (v *viewer) linksOf(page int) []godjvu.Link {
 	if ls, ok := v.links[page]; ok {
 		return ls
 	}
-	var ls []godjvu.Link
-	if a, err := v.doc.Annotations(page); err == nil {
-		ls = a.Links
-	}
+	ls, _ := v.doc.Links(page)
 	v.links[page] = ls
 	return ls
 }

@@ -6,9 +6,7 @@ import (
 	"math"
 	"path/filepath"
 	"slices"
-	"strings"
 
-	"djvu-viewer/godjvu"
 	"djvu-viewer/library"
 	"djvu-viewer/ocr"
 	"djvu-viewer/wordlist"
@@ -47,7 +45,7 @@ const (
 
 // renderKey names one rendering of a page.
 type renderKey struct {
-	doc        *godjvu.Document
+	doc        document
 	page       int
 	mode       zoomMode
 	scale      float32 // DIPs per page pixel, for custom
@@ -87,7 +85,7 @@ type viewer struct {
 
 	// busy is set while a page renders, of the book rendering.
 	busy      bool
-	renderDoc *godjvu.Document
+	renderDoc document
 
 	booklet bookletState
 	// notice is shown as a toast once.
@@ -171,7 +169,7 @@ func (v *viewer) load(t *tab, again bool) {
 	t.loading, t.openErr = true, nil
 	path := t.path
 	go func() {
-		doc, err := godjvu.Open(path)
+		doc, err := openDocument(path)
 		var sizes []pageSize
 		if err == nil {
 			sizes = pageSizes(doc)
@@ -226,27 +224,34 @@ func (v *viewer) load(t *tab, again bool) {
 func (v *viewer) chooseFile() {
 	go func() {
 		paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-			Parent:  v.win,
-			Title:   "Open DjVu",
-			Filters: []mygo.FileFilter{{Name: "DjVu", Extensions: []string{"djvu", "djv"}}},
+			Parent:   v.win,
+			Title:    "Open Books",
+			Filters:  []mygo.FileFilter{{Name: "Books", Extensions: bookExtensions}},
+			Multiple: true,
 		})
-		if err == nil && len(paths) > 0 {
-			v.open(paths[0])
+		if err == nil {
+			// Each in a tab of its own.
+			for _, p := range paths {
+				v.open(p)
+			}
 		}
 	}()
 }
 
-// openDropped opens the first DjVu file of files dropped on the window.
+// openDropped opens the books of files dropped on the window, each in a
+// tab of its own.
 func (v *viewer) openDropped(files []string) {
+	opened := false
 	for _, f := range files {
-		switch strings.ToLower(filepath.Ext(f)) {
-		case ".djvu", ".djv":
+		if isBook(f) {
 			v.open(f)
-			return
+			opened = true
 		}
 	}
-	// A toast: the tab's book, if any, stays shown.
-	v.notice = fmt.Sprintf("%s is not a DjVu file", filepath.Base(files[0]))
+	if !opened {
+		// A toast: the tab's book, if any, stays shown.
+		v.notice = fmt.Sprintf("%s is not a book this app opens", filepath.Base(files[0]))
+	}
 }
 
 func (v *viewer) layout() layout { return layoutNamed(v.layoutName) }
@@ -305,7 +310,7 @@ func (v *viewer) zoom(f float32) {
 
 // pageSizes reads the size of every page of doc, the first's for a page
 // that tells none.
-func pageSizes(doc *godjvu.Document) []pageSize {
+func pageSizes(doc document) []pageSize {
 	sizes := make([]pageSize, doc.PageCount())
 	for i := range sizes {
 		if info, err := doc.PageInfo(i); err == nil && info.Width > 0 && info.Height > 0 {
@@ -670,7 +675,9 @@ func (v *viewer) toolbar(c *ui.Context) {
 		if ui.Button(c.Key("booklet"), "Booklet…").Disabled(!open).Clicked() {
 			v.booklet.open = true
 		}
-		if ui.Button(c.Key("book-info"), "Book Info…").Disabled(!open).Clicked() {
+		// Book Info writes DjVu files alone.
+		_, djvu := v.doc.(djvuDocument)
+		if ui.Button(c.Key("book-info"), "Book Info…").Disabled(!open || !djvu).Clicked() {
 			v.startEditing()
 		}
 		if ui.Button(c.Key("words"), "Words").Disabled(v.store == nil).Clicked() {
