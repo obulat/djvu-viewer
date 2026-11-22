@@ -43,10 +43,21 @@ func main() {
 		mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
 			{Role: mygo.RoleAppMenu},
 			{Label: "File", Submenu: []*mygo.MenuItem{
+				{Label: "New Tab", Accelerator: "CmdOrCtrl+T", Click: func(*mygo.MenuItem, *mygo.Window) {
+					v.post(v.newTab)
+				}},
 				{Label: "Open…", Accelerator: "CmdOrCtrl+O", Click: func(*mygo.MenuItem, *mygo.Window) { v.chooseFile() }},
 				{Role: mygo.RoleOpenRecent},
 				mygo.Separator(),
-				{Role: mygo.RoleClose},
+				{Label: "Close Tab", Accelerator: "CmdOrCtrl+W", Click: func(*mygo.MenuItem, *mygo.Window) {
+					v.post(func() {
+						if len(v.tabs) == 1 && v.path == "" {
+							v.win.Close() // the last tab, empty: the window
+							return
+						}
+						v.closeTab(v.index())
+					})
+				}},
 			}},
 			{Role: mygo.RoleEditMenu},
 			{Role: mygo.RoleWindowMenu},

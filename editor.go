@@ -260,7 +260,7 @@ func (v *viewer) saveBook(path string) {
 			}
 			e.open = false
 			v.notice = "Saved " + filepath.Base(path)
-			v.open(path)
+			v.reopen(path)
 		})
 	}()
 }

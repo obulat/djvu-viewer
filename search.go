@@ -34,6 +34,15 @@ type searchState struct {
 	focus bool
 }
 
+// searches counts the searches started, which tell a search's results
+// from those of one started since, in any tab.
+var searches int
+
+func nextSearch() int {
+	searches++
+	return searches
+}
+
 // fold makes text comparable whatever its case, and ё as е, as Russian
 // readers type it.
 func fold(s string) string {
@@ -126,7 +135,7 @@ func snippet(ws []godjvu.Word, from, to int) string {
 // the hits back page by page.
 func (v *viewer) startSearch() {
 	s := &v.search
-	s.gen++
+	s.gen = nextSearch()
 	s.asked, s.hits, s.current, s.done, s.blank = s.query, nil, -1, 0, 0
 	if strings.TrimSpace(s.query) == "" || v.doc == nil {
 		s.running = false
@@ -156,8 +165,9 @@ func (v *viewer) startSearch() {
 				if last {
 					s.running = false
 				}
-				// Show the first hit from the page being read on.
-				if s.current < 0 {
+				// Show the first hit from the page being read on,
+				// unless the tab is no longer shown.
+				if s.current < 0 && s == &v.search {
 					for i, h := range s.hits {
 						if h.page >= from {
 							s.current = i

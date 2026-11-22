@@ -69,29 +69,22 @@ type rendered struct {
 type viewer struct {
 	win *mygo.Window
 
-	path    string
-	doc     *godjvu.Document
-	loading bool
-	openErr error
+	// tab is the tab shown, one of tabs; there is always one, which
+	// shows the start screen until a book opens in it. used counts the
+	// tabs shown, to unload those shown longest ago.
+	*tab
+	tabs []*tab
+	used int
 
-	// page is the first page of the spread shown.
-	page       int
 	layoutName string
 	mode       zoomMode
 	scale      float32
-
-	// sizes are the pages' sizes, read as the book opens.
-	sizes []pageSize
-	// pages scrolls through the spreads, one row each. jump is the row a
-	// goTo scrolls to, -1 once the list shows it; shownLayout is the
-	// layout the rows are of. viewW and viewH are the room for the pages.
-	pages        ui.ListState
-	jump         int
-	shownLayout  layout
+	// viewW and viewH are the room for the pages.
 	viewW, viewH float32
 
-	cache map[renderKey]*rendered
-	busy  bool
+	// busy is set while a page renders, of the book rendering.
+	busy      bool
+	renderDoc *godjvu.Document
 
 	booklet bookletState
 	// notice is shown as a toast once.
@@ -111,25 +104,15 @@ type viewer struct {
 	saved  wordsPanel
 
 	// panel is what the sidebar shows, if anything.
-	panel    panel
-	contents contentsState
-	search   searchState
+	panel panel
 	// confirmURL is a web address the reader clicked, to ask about.
 	confirmURL string
 	editor     editorState
 
-	// recognizer recognizes the text of pages without any; engines lists
-	// the system's engines, ocrCache keeps what they found.
-	recognizer recognizer
-	engines    func() []ocr.Engine
-	ocrCache   *ocr.Cache
-
-	// words and links hold the open book's pages' words and links, by
-	// page, once read.
-	words    map[int][]godjvu.Word
-	links    map[int][]godjvu.Link
-	sel      selection
-	pressing *press
+	// engines lists the system's engines for recognizing text, ocrCache
+	// keeps what they found.
+	engines  func() []ocr.Engine
+	ocrCache *ocr.Cache
 
 	// post runs a change of the state on the main thread and redraws the
 	// window. Tests replace it, having no app loop.
@@ -138,13 +121,11 @@ type viewer struct {
 
 func newViewer() *viewer {
 	v := &viewer{
-		cache:      map[renderKey]*rendered{},
-		words:      map[int][]godjvu.Word{},
-		links:      map[int][]godjvu.Link{},
 		layoutName: layoutNames[single],
-		jump:       -1,
 		engines:    ocr.Engines,
 	}
+	v.tab = newTab("")
+	v.tabs = []*tab{v.tab}
 	v.booklet.init()
 	v.post = func(fn func()) {
 		mygo.RunOnMain(func() {
@@ -157,15 +138,32 @@ func newViewer() *viewer {
 	return v
 }
 
-// open opens the book at path on a goroutine, replacing the open one.
+// open shows the book at path: its tab, if it has one, else a tab of its
+// own, or the tab showing the start screen.
 func (v *viewer) open(path string) {
-	v.post(func() {
-		v.loading = true
-		v.openErr = nil
-	})
 	if abs, err := filepath.Abs(path); err == nil {
 		path = abs
 	}
+	v.post(func() {
+		if i := slices.IndexFunc(v.tabs, func(t *tab) bool { return t.path == path }); i >= 0 {
+			v.show(i)
+			return
+		}
+		t := v.tab
+		if t.path != "" || t.loading {
+			t = newTab(path)
+			v.tabs = slices.Insert(v.tabs, v.index()+1, t)
+			v.show(v.index() + 1)
+		}
+		t.path = path
+		v.load(t)
+	})
+}
+
+// load opens t's book on a goroutine, at the page it was left at.
+func (v *viewer) load(t *tab) {
+	t.loading, t.openErr = true, nil
+	path := t.path
 	go func() {
 		doc, err := godjvu.Open(path)
 		var sizes []pageSize
@@ -173,43 +171,39 @@ func (v *viewer) open(path string) {
 			sizes = pageSizes(doc)
 		}
 		v.post(func() {
-			v.loading = false
-			if err != nil {
-				v.openErr = err
+			t.loading = false
+			if t.path != path || !slices.Contains(v.tabs, t) {
+				// The tab closed, or another book opened in it.
+				if doc != nil {
+					doc.Close()
+				}
 				return
 			}
-			if v.doc != nil {
-				v.doc.Close()
+			if err != nil {
+				t.openErr = err
+				return
 			}
-			v.doc, v.path, v.page, v.sizes = doc, path, 0, sizes
+			t.reset()
+			t.doc, t.sizes = doc, sizes
 			var book *library.Book
 			if v.library != nil {
 				// Back where the book was left; the next frame snaps the
 				// page to its spread.
 				if b, err := v.library.Opened(path, bookTitle(path), doc.PageCount()); err == nil {
-					v.page = b.Page
+					t.page = b.Page
 					book = &b
 				}
 				v.recent = nil
 			}
-			v.loadRecognition(book)
+			v.loadRecognition(t, book)
 			if v.opened != nil {
 				v.opened(path)
 			}
-			clear(v.cache)
-			clear(v.words)
-			clear(v.links)
-			v.sel, v.pressing = selection{}, nil
-			v.contents = contentsState{}
-			v.search = searchState{query: v.search.query, gen: v.search.gen + 1}
-			if v.panel == panelContents && len(v.outline()) == 0 {
-				v.panel = panelNone
-			}
-			v.pages, v.shownLayout = ui.ListState{}, v.layout()
-			v.page = v.layout().spread(v.page, doc.PageCount())[0]
-			v.scrollToPage()
-			if v.win != nil {
-				v.win.SetTitle(filepath.Base(path))
+			t.page = v.layout().spread(t.page, doc.PageCount())[0]
+			t.shownLayout = v.layout()
+			t.scrollToPage(v.layout())
+			if t == v.tab {
+				v.shown()
 			}
 		})
 	}()
@@ -275,10 +269,7 @@ func (v *viewer) setPage(page int) {
 }
 
 // scrollToPage scrolls the pages to the top of the spread read.
-func (v *viewer) scrollToPage() {
-	v.jump = v.layout().row(v.page)
-	v.pages.ScrollTo(v.jump, ui.Start)
-}
+func (v *viewer) scrollToPage() { v.tab.scrollToPage(v.layout()) }
 
 func (v *viewer) nextSpread() {
 	s := v.spread()
@@ -369,11 +360,11 @@ func (v *viewer) slots() int {
 
 // render draws k's page on a goroutine and keeps it in the cache.
 func (v *viewer) render(k renderKey) {
-	v.busy = true
+	v.busy, v.renderDoc = true, k.doc
 	go func() {
 		r := renderPage(k)
 		v.post(func() {
-			v.busy = false
+			v.busy, v.renderDoc = false, nil
 			if k.doc != v.doc {
 				return // a book since replaced
 			}
@@ -439,6 +430,7 @@ func (v *viewer) view(c *ui.Context) {
 	if v.panel != panelNone && v.doc != nil {
 		v.viewW -= sidebarWidth
 	}
+	v.unloadOld()
 	if v.doc != nil {
 		if l := v.layout(); l != v.shownLayout {
 			// Rows of other spreads: back to the one read.
@@ -471,6 +463,7 @@ func (v *viewer) view(c *ui.Context) {
 	}
 	root.Children(func() {
 		v.toolbar(c)
+		v.tabBar(c)
 		switch {
 		case v.loading:
 			ui.Column(c).Grow(1).Center().Children(func() { ui.Spinner(c) })
@@ -717,6 +710,7 @@ func (v *viewer) shortcuts(c *ui.Context) {
 	if c.Shortcut(ui.Cmd, ui.KeyO) {
 		v.chooseFile()
 	}
+	v.tabShortcuts(c)
 	if v.doc == nil {
 		return
 	}

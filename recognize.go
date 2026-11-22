@@ -60,20 +60,20 @@ func (v *viewer) engine(name string) (ocr.Engine, error) {
 	return all[0], nil
 }
 
-// loadRecognition reads the open book's recognized text and settings.
-func (v *viewer) loadRecognition(b *library.Book) {
-	r := &v.recognizer
+// loadRecognition reads the recognized text and settings of t's book.
+func (v *viewer) loadRecognition(t *tab, b *library.Book) {
+	r := &t.recognizer
 	*r = recognizer{}
 	if b != nil && b.Recognition != nil {
 		r.settings, r.set = *b.Recognition, true
 	}
 	if v.ocrCache != nil {
-		if t, err := v.ocrCache.Load(v.path, v.doc.PageCount()); err == nil {
-			r.text = t
+		if text, err := v.ocrCache.Load(t.path, t.doc.PageCount()); err == nil {
+			r.text = text
 		}
 	}
 	if r.text == nil {
-		r.text = &ocr.BookText{Version: 1, Path: v.path, Pages: v.doc.PageCount(), Text: map[int]*ocr.PageText{}}
+		r.text = &ocr.BookText{Version: 1, Path: t.path, Pages: t.doc.PageCount(), Text: map[int]*ocr.PageText{}}
 	}
 }
 
@@ -118,21 +118,25 @@ func (v *viewer) recognize(pages []int) {
 	v.recognizeNext()
 }
 
-// recognizeNext recognizes the next page of the queue on a goroutine.
-func (v *viewer) recognizeNext() {
-	r := &v.recognizer
-	if r.busy || len(r.queue) == 0 || v.doc == nil {
+// recognizeNext recognizes the next page of the queue of the tab shown
+// on a goroutine, and goes on through the queue in that tab whichever is
+// shown.
+func (v *viewer) recognizeNext() { v.recognizeNextIn(v.tab) }
+
+func (v *viewer) recognizeNextIn(t *tab) {
+	r := &t.recognizer
+	if r.busy || len(r.queue) == 0 || t.doc == nil {
 		return
 	}
 	page := r.queue[0]
 	r.queue = r.queue[1:]
 	r.busy, r.page = true, page
-	doc, settings, text := v.doc, r.settings, r.text
+	doc, settings, text := t.doc, r.settings, r.text
 	go func() {
 		pt, err := recognizePage(doc, page, settings, v)
 		v.post(func() {
 			r.busy = false
-			if doc != v.doc {
+			if doc != t.doc {
 				return // a book since replaced
 			}
 			if err != nil {
@@ -140,7 +144,7 @@ func (v *viewer) recognizeNext() {
 				return
 			}
 			text.Text[page] = pt
-			delete(v.words, page)
+			delete(t.words, page)
 			if r.total > 0 {
 				r.done++
 			}
@@ -155,7 +159,7 @@ func (v *viewer) recognizeNext() {
 				v.notice = fmt.Sprintf("Recognized the text of %d pages", r.done)
 				r.done, r.total = 0, 0
 			}
-			v.recognizeNext()
+			v.recognizeNextIn(t)
 		})
 	}()
 }

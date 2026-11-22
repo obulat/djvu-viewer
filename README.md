@@ -28,6 +28,12 @@ The app opens `.djvu` and `.djv` files (`mygo.json` declares them), so a double-
 
 Books open again at the page they were left at. Without a book, the window lists the books opened lately: click one to open it, or right-click it to remove it from the list. **File › Open Recent** and the app's Dock menu list them too. The list and the pages are kept in `library.json`, beside the saved words, by package `library`, which like `wordlist` has no UI or platform code.
 
+## Tabs
+
+Each book opens in a tab of its own; opening a book that is already open shows its tab. The tab bar appears once there are two. **File ▸ New Tab** (⌘T) shows the recent books, **Close Tab** (⌘W) closes one, and ⌃Tab, ⌃⇧Tab, ⌘⇧] and ⌘⇧[ or ⌘1–⌘9 go between them. Each tab keeps its own page, selection, search and contents.
+
+Only the five tabs shown last keep their books in memory. The others keep just the book's path, greyed in the tab bar, and open it again, at the page it was left at, when shown. A tab still recognizing text or searching stays open until it finishes.
+
 ## Scrolling
 
 The pages run one under another, or in spreads of two with the Two Pages layouts, and scroll with the trackpad, the mouse wheel or the scroll bar. The page counter shows the page that fills most of the window, and the book reopens there. Zoomed wider than the window, the pages scroll sideways too. Only the pages in view and a spread either side are rendered; a page not yet rendered shows at its size with a spinner, so the scroll bar doesn't jump.
