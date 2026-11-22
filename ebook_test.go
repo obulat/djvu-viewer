@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"djvu-viewer/epub"
 
@@ -237,5 +238,32 @@ func TestEPUBPages(t *testing.T) {
 	tt.Frame()
 	if v.ebookAt.page != 0 {
 		t.Errorf("turned back to page %d", v.ebookAt.page+1)
+	}
+
+	// A swipe of a trackpad turns one spread, however far it and its
+	// momentum go; one up turns back. A wheel's notch turns one.
+	v.ebookLayoutName = ebookLayouts[ebookSingle]
+	tt.Frame()
+	at := func() int { tt.Frame(); tt.Frame(); return v.ebookAt.page }
+	for range 6 {
+		tt.Scroll(500, 500, 0, 40)
+		tt.Advance(16 * time.Millisecond)
+	}
+	if p := at(); p != 1 {
+		t.Fatalf("a swipe down went to page %d", p+1)
+	}
+	tt.Advance(time.Second)
+	for range 3 {
+		tt.Scroll(500, 500, -40, 0)
+		tt.Advance(16 * time.Millisecond)
+	}
+	if p := at(); p != 0 {
+		t.Fatalf("a swipe to the right went to page %d", p+1)
+	}
+	tt.Advance(time.Second)
+	tt.Wheel(500, 500, 0, 40)
+	tt.Wheel(500, 500, 0, 40)
+	if p := at(); p != 2 {
+		t.Errorf("two notches went to page %d", p+1)
 	}
 }

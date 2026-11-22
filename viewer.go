@@ -93,6 +93,7 @@ type viewer struct {
 	// pieceIDs the paragraphs shown by their elements' IDs, as the
 	// selection names them.
 	ebookLayoutName string
+	swipe           swipe
 	paged           *pagination
 	ebookAt         pageAt
 	pieceIDs        map[uint64]piece

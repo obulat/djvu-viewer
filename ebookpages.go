@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"slices"
+	"time"
 	"unicode/utf16"
 
 	"djvu-viewer/epub"
@@ -369,6 +370,13 @@ func (v *viewer) ebookPagesView(c *ui.Context) {
 			})
 		}
 	})
+	sheet.HandleInput(func(ev ui.InputEvent) bool {
+		if ev.Kind != ui.InputScroll || ev.Mods&ui.Cmd != 0 {
+			return false
+		}
+		v.scrollTurn(ev)
+		return true
+	})
 	v.ebookSel = sheet.SelectedTexts()
 	// A click on the page's side, or a swipe, turns it, as books do.
 	if sheet.Clicked() {
@@ -505,4 +513,49 @@ func (v *viewer) pageLabel() string {
 		return fmt.Sprintf("%d–%d of %d", at.page+1, at.page+2, n)
 	}
 	return fmt.Sprintf("%d of %d", at.page+1, n)
+}
+
+// A trackpad's swipe turns a page once it has gone swipeTurn DIPs; a
+// gesture ends when no scrolling comes for gestureGap.
+const (
+	swipeTurn  = 60
+	gestureGap = 250 * time.Millisecond
+)
+
+// swipe is the scrolling of the gesture under way over the pages.
+type swipe struct {
+	sum    float32
+	last   time.Time
+	turned bool
+}
+
+// scrollTurn turns pages as the reader scrolls over them: a page for each
+// notch of a mouse wheel, and one for each swipe of a trackpad, its
+// momentum after the fingers leave turning no more.
+func (v *viewer) scrollTurn(ev ui.InputEvent) {
+	d := ev.DY
+	if abs(ev.DX) > abs(ev.DY) {
+		d = ev.DX
+	}
+	s := &v.swipe
+	if ev.Time.Sub(s.last) > gestureGap {
+		*s = swipe{}
+	}
+	s.last = ev.Time
+	dir := 1
+	if d < 0 {
+		dir = -1
+	}
+	switch {
+	case d == 0:
+	case !ev.Precise:
+		v.turnPage(dir)
+	case ev.Momentum || s.turned:
+	default:
+		s.sum += d
+		if abs(s.sum) >= swipeTurn {
+			v.turnPage(dir)
+			s.turned = true
+		}
+	}
 }
