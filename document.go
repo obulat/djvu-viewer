@@ -37,7 +37,10 @@ func (d djvuDocument) Links(i int) ([]godjvu.Link, error) {
 }
 
 // bookExtensions are the extensions of the books the viewer opens.
-var bookExtensions = []string{"djvu", "djv", "pdf"}
+var bookExtensions = []string{"djvu", "djv", "pdf", "epub"}
+
+// pathExt is path's extension, without its dot.
+func pathExt(path string) string { return strings.TrimPrefix(filepath.Ext(path), ".") }
 
 // isBook reports whether path names a book the viewer opens.
 func isBook(path string) bool {

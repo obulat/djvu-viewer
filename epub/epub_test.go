@@ -218,3 +218,26 @@ func TestCorpus(t *testing.T) {
 	})
 	t.Logf("%d books, %d failed, slowest %v", n, failed, slowest)
 }
+
+// A fixed-layout book's words set a letter at a time read as words.
+func TestFixedLayout(t *testing.T) {
+	p := write(t, map[string]string{
+		"META-INF/container.xml": container,
+		"OEBPS/content.opf": `<package xmlns="http://www.idpf.org/2007/opf" version="3.0">
+<metadata><meta property="rendition:layout">pre-paginated</meta></metadata>
+<manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest>
+<spine><itemref idref="a"/></spine></package>`,
+		"OEBPS/a.xhtml": `<html><body><div>E</div><div>N</div><div>D</div><p id="x">Normal text.</p></body></html>`,
+	})
+	b, err := Open(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if !b.Fixed || strings.Join(texts(b), "|") != "END|Normal text." {
+		t.Fatalf("fixed %v, blocks %q", b.Fixed, texts(b))
+	}
+	if i := b.anchors["OEBPS/a.xhtml#x"]; i != 1 {
+		t.Errorf("anchor at %d", i)
+	}
+}

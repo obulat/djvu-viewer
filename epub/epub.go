@@ -83,6 +83,9 @@ type Book struct {
 	Chapters []Chapter
 	Blocks   []Block
 	Contents []*Entry
+	// Fixed is set for a book of fixed pages, as picture books are made,
+	// its text placed on them: reflowed, it may read oddly.
+	Fixed bool
 
 	mu  sync.Mutex
 	zip *zip.ReadCloser
@@ -211,6 +214,13 @@ func (b *Book) read() error {
 				}
 			case "spine":
 				ncx = attr(t, "toc")
+			case "meta":
+				switch {
+				case attr(t, "property") == "rendition:layout":
+					field = "layout"
+				case attr(t, "name") == "fixed-layout" && attr(t, "content") == "true":
+					b.Fixed = true
+				}
 			case "title", "creator", "language", "publisher", "date", "description", "identifier", "subject", "contributor":
 				if t.Name.Space != "" && !strings.Contains(t.Name.Space, "purl.org/dc") {
 					break
@@ -218,7 +228,10 @@ func (b *Book) read() error {
 				field = t.Name.Local
 			}
 		case xml.CharData:
-			if v := collapse(string(t)); field != "" && v != "" {
+			switch v := collapse(string(t)); {
+			case field == "layout":
+				b.Fixed = b.Fixed || v == "pre-paginated"
+			case field != "" && v != "":
 				b.addMeta(field, v)
 			}
 		case xml.EndElement:
@@ -231,6 +244,9 @@ func (b *Book) read() error {
 			continue
 		}
 		b.chapter(it.href)
+	}
+	if b.Fixed {
+		b.joinLetters()
 	}
 	b.resolveLinks()
 	if len(b.Chapters) == 0 {

@@ -149,8 +149,21 @@ func (v *viewer) startSearch() {
 	s.cancel()
 	s.gen = nextSearch()
 	s.asked, s.hits, s.current, s.done, s.blank = s.query, nil, -1, 0, 0
-	if strings.TrimSpace(s.query) == "" || v.doc == nil {
+	if strings.TrimSpace(s.query) == "" || !v.hasBook() {
 		s.running = false
+		return
+	}
+	if v.ebook != nil {
+		// All the text is at hand: found at once.
+		s.running = false
+		s.hits = searchEbook(v.ebook, s.query)
+		s.done = len(v.ebook.Blocks)
+		for i, h := range s.hits {
+			if h.page >= v.page {
+				v.showHit(i)
+				break
+			}
+		}
 		return
 	}
 	s.running = true
@@ -227,7 +240,9 @@ func (v *viewer) showHit(i int) {
 	s.current = i
 	h := s.hits[i]
 	v.goTo(h.page)
-	v.sel = selection{page: h.page, anchor: h.from, focus: h.to, active: true}
+	if v.ebook == nil {
+		v.sel = selection{page: h.page, anchor: h.from, focus: h.to, active: true}
+	}
 }
 
 // stepHit goes to the next hit, or the one before.

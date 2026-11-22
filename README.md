@@ -32,6 +32,10 @@ Books open again at the page they were left at. Without a book, the window lists
 
 PDF books open like DjVu ones, drawn by macOS's own PDF engine (CoreGraphics, with PDFKit for the text, contents, links and metadata), called without cgo as the Vision OCR is, in package `pdfdoc`. Pages are measured at 300 dpi, so zooming in draws them sharper. Their text selects, saves and searches; a scanned PDF without text can be recognized as a DjVu scan can. Book Info writes DjVu files alone, so it is off for PDFs. Elsewhere than macOS, `pdfdoc` opens nothing.
 
+## EPUB
+
+EPUB books are reflowed rather than drawn: package `epub` reads their chapters into blocks (paragraphs, headings, list items, quotes, preformatted text, pictures and rules, with bold, italic and links), their table of contents (EPUB 3's navigation document or EPUB 2's NCX) and metadata, and the viewer sets the blocks in a column of Georgia about 36 ems wide, building only those in view. The text selects and copies as text does; double-click a word and press ⌘S to save it with its sentence. ⌘= and ⌘− size the text, ⌘0 resets it; ‹ and › (or ← and →) go between chapters; Contents and search work on the blocks, and the book reopens at the block read. Pictures decode on a goroutine as they come into view. A fixed-layout EPUB, as picture books are made, has its letters set one by one joined back into words, and a notice says its text may read oddly.
+
 ## Tabs
 
 Each book opens in a tab of its own; opening a book that is already open shows its tab. The tab bar appears once there are two. **File ▸ New Tab** (⌘T) shows the recent books, **Close Tab** (⌘W) closes one, and ⌃Tab, ⌃⇧Tab, ⌘⇧] and ⌘⇧[ or ⌘1–⌘9 go between them. Each tab keeps its own page, selection, search and contents.

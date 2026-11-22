@@ -263,3 +263,36 @@ func (r *reader) flush() {
 	}
 	r.b.Blocks = append(r.b.Blocks, *b)
 }
+
+// joinLetters joins the runs of one-letter blocks of a fixed-layout book,
+// where words are set a letter at a time, into one block each. Anchors to
+// the blocks after them move up as they close.
+func (b *Book) joinLetters() {
+	one := func(bl *Block) bool {
+		return bl.Kind != Picture && bl.Kind != Rule && len([]rune(strings.TrimSpace(bl.Text()))) == 1
+	}
+	newIndex := make([]int, len(b.Blocks))
+	var out []Block
+	for i := range b.Blocks {
+		bl := b.Blocks[i]
+		if n := len(out); n > 0 && one(&bl) && one(&b.Blocks[i-1]) && out[n-1].Chapter == bl.Chapter {
+			last := &out[n-1]
+			last.Spans = append(last.Spans, bl.Spans...)
+			newIndex[i] = n - 1
+			continue
+		}
+		newIndex[i] = len(out)
+		out = append(out, bl)
+	}
+	b.Blocks = out
+	for k, i := range b.anchors {
+		if i < len(newIndex) {
+			b.anchors[k] = newIndex[i]
+		}
+	}
+	for c := range b.Chapters {
+		if f := b.Chapters[c].First; f < len(newIndex) {
+			b.Chapters[c].First = newIndex[f]
+		}
+	}
+}

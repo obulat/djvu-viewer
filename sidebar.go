@@ -35,9 +35,13 @@ type contentsState struct {
 // outline returns the open book's table of contents, reading it once.
 func (v *viewer) outline() []*godjvu.Bookmark {
 	t := &v.contents
-	if !t.read && v.doc != nil {
+	if !t.read && v.hasBook() {
 		t.read = true
-		t.outline, _ = v.doc.Outline()
+		if v.ebook != nil {
+			t.outline = ebookOutline(v.ebook.Contents)
+		} else {
+			t.outline, _ = v.doc.Outline()
+		}
 		t.tree = ui.OutlineState[*godjvu.Bookmark]{}
 		t.row, t.shownRow = -1, -1
 		t.tree.List.Selected = &t.row
@@ -93,7 +97,7 @@ func (v *viewer) contentsPanel(c *ui.Context) {
 	}, func(b *godjvu.Bookmark) {
 		ui.Row(c).Gap(8).Grow(1).Children(func() {
 			ui.Text(c, b.Title).Grow(1).SingleLine()
-			if p, ok := v.doc.PageOf(b.URL, v.page); ok {
+			if p, ok := v.pageOf(b.URL, v.page); ok && v.ebook == nil {
 				ui.Textf(c, "%d", p+1).TextColor(t.TextMuted)
 			}
 		})
@@ -127,7 +131,7 @@ func (v *viewer) searchPanel(c *ui.Context) {
 	case s.running:
 		ui.Row(c).Gap(8).Children(func() {
 			ui.Spinner(c)
-			ui.Textf(c, "%d found, %d of %d pages…", len(s.hits), s.done, v.doc.PageCount()).TextColor(t.TextMuted).FontSize(12)
+			ui.Textf(c, "%d found, %d of %d pages…", len(s.hits), s.done, v.pageCount()).TextColor(t.TextMuted).FontSize(12)
 		})
 	case len(s.hits) == 0:
 		ui.Text(c, "Not found.").TextColor(t.TextMuted).FontSize(12)
@@ -135,7 +139,7 @@ func (v *viewer) searchPanel(c *ui.Context) {
 		ui.Textf(c, "%d found · ⌘G next, ⇧⌘G previous", len(s.hits)).TextColor(t.TextMuted).FontSize(12)
 	}
 	if !s.running && s.blank > 0 {
-		ui.Textf(c, "%d of %d pages have no text to search yet.", s.blank, v.doc.PageCount()).
+		ui.Textf(c, "%d of %d pages have no text to search yet.", s.blank, v.pageCount()).
 			TextColor(t.TextMuted).FontSize(12)
 		if ui.Button(c.Key("recognize"), "Recognize Text…").Clicked() {
 			v.startRecognizing()
@@ -165,6 +169,15 @@ func (v *viewer) searchPanel(c *ui.Context) {
 	})
 }
 
+// pageOf returns the page, or block of a reflowed book, a link leads to
+// from page.
+func (v *viewer) pageOf(url string, page int) (int, bool) {
+	if v.ebook != nil {
+		return v.ebook.BlockOf(url)
+	}
+	return v.doc.PageOf(url, page)
+}
+
 // linksOf returns a page's links, reading its annotations once.
 func (v *viewer) linksOf(page int) []godjvu.Link {
 	if ls, ok := v.links[page]; ok {
@@ -190,7 +203,7 @@ func linkAt(ls []godjvu.Link, x, y int) (godjvu.Link, bool) {
 // web address once the reader agrees, since scans carry advertisements
 // that cover whole pages.
 func (v *viewer) follow(url string, page int) {
-	if p, ok := v.doc.PageOf(url, page); ok {
+	if p, ok := v.pageOf(url, page); ok {
 		v.goTo(p)
 		return
 	}
@@ -246,4 +259,16 @@ func (v *viewer) linkDialog(c *ui.Context) {
 	if !open {
 		v.confirmURL = ""
 	}
+}
+
+// pageCount is the open book's number of pages, or of a reflowed book's
+// blocks.
+func (v *viewer) pageCount() int {
+	if v.ebook != nil {
+		return len(v.ebook.Blocks)
+	}
+	if v.doc != nil {
+		return v.doc.PageCount()
+	}
+	return 0
 }

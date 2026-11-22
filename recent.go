@@ -36,7 +36,7 @@ func (v *viewer) startScreen(c *ui.Context) {
 	t := c.Theme()
 	books := v.recentBooks()
 	ui.Column(c).Grow(1).Center().Padding(24).Gap(16).Children(func() {
-		ui.Text(c, "Open a DjVu or PDF book with ⌘O, or drop one here.").TextColor(t.TextMuted)
+		ui.Text(c, "Open a DjVu, PDF or EPUB book with ⌘O, or drop one here.").TextColor(t.TextMuted)
 		if len(books) == 0 {
 			return
 		}
@@ -63,7 +63,12 @@ func (v *viewer) startScreen(c *ui.Context) {
 						ui.Text(c, shortDir(filepath.Dir(b.Path))).TextColor(t.TextMuted).FontSize(12)
 					})
 					if b.Pages > 0 {
-						ui.Textf(c, "page %d of %d", b.Page+1, b.Pages).TextColor(t.TextMuted)
+						if isEbook(b.Path) {
+							// Blocks, not pages: how far through.
+							ui.Textf(c, "%d%%", (b.Page+1)*100/max(1, b.Pages)).TextColor(t.TextMuted)
+						} else {
+							ui.Textf(c, "page %d of %d", b.Page+1, b.Pages).TextColor(t.TextMuted)
+						}
 					}
 				})
 			}

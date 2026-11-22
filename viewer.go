@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"djvu-viewer/epub"
 	"djvu-viewer/library"
 	"djvu-viewer/ocr"
 	"djvu-viewer/wordlist"
@@ -83,6 +84,11 @@ type viewer struct {
 	// viewW and viewH are the room for the pages.
 	viewW, viewH float32
 
+	// textSize is the size of reflowed books' text, in DIPs; ebookSel is
+	// the text selected in the one shown, as of the last frame.
+	textSize float32
+	ebookSel []ui.SelectedText
+
 	// busy is set while a page renders, of the book rendering.
 	busy      bool
 	renderDoc document
@@ -125,6 +131,7 @@ func newViewer() *viewer {
 	v := &viewer{
 		layoutName: layoutNames[single],
 		engines:    ocr.Engines,
+		textSize:   defaultText,
 	}
 	v.tab = newTab("")
 	v.tabs = []*tab{v.tab}
@@ -169,9 +176,13 @@ func (v *viewer) load(t *tab, again bool) {
 	t.loading, t.openErr = true, nil
 	path := t.path
 	go func() {
-		doc, err := openDocument(path)
+		var doc document
+		var ebook *epub.Book
 		var sizes []pageSize
-		if err == nil {
+		var err error
+		if isEbook(path) {
+			ebook, err = epub.Open(path)
+		} else if doc, err = openDocument(path); err == nil {
 			sizes = pageSizes(doc)
 		}
 		v.post(func() {
@@ -181,6 +192,9 @@ func (v *viewer) load(t *tab, again bool) {
 				if doc != nil {
 					doc.Close()
 				}
+				if ebook != nil {
+					ebook.Close()
+				}
 				return
 			}
 			if err != nil {
@@ -188,7 +202,11 @@ func (v *viewer) load(t *tab, again bool) {
 				return
 			}
 			t.reset()
-			t.doc, t.sizes = doc, sizes
+			t.doc, t.sizes, t.ebook = doc, sizes, ebook
+			pages := len(sizes)
+			if ebook != nil {
+				pages = len(ebook.Blocks)
+			}
 			var book *library.Book
 			switch {
 			case again && v.library != nil:
@@ -201,16 +219,28 @@ func (v *viewer) load(t *tab, again bool) {
 				// Back where the book was left; the next frame snaps the
 				// page to its spread.
 				v.savePages()
-				if b, err := v.library.Opened(path, bookTitle(path), doc.PageCount()); err == nil {
+				if b, err := v.library.Opened(path, bookTitle(path), pages); err == nil {
 					t.page = b.Page
 					book = &b
 				}
 				v.recent = nil
 			}
-			v.loadRecognition(t, book)
 			if !again && v.opened != nil {
 				v.opened(path)
 			}
+			if ebook != nil {
+				if ebook.Fixed && !again {
+					v.notice = "This EPUB is made of fixed pages, as picture books are: its text is shown reflowed, and may read oddly."
+				}
+				t.page = max(0, min(t.page, pages-1))
+				t.jump = t.page
+				t.lines.ScrollTo(t.page, ui.Start)
+				if t == v.tab {
+					v.shown()
+				}
+				return
+			}
+			v.loadRecognition(t, book)
 			t.page = v.layout().spread(t.page, doc.PageCount())[0]
 			t.shownLayout = v.layout()
 			t.scrollToPage(v.layout())
@@ -264,8 +294,13 @@ func (v *viewer) spread() []int {
 	return v.layout().spread(v.page, v.doc.PageCount())
 }
 
-// goTo scrolls to the spread holding page.
+// goTo scrolls to the spread holding page, or of a reflowed book, to
+// block page.
 func (v *viewer) goTo(page int) {
+	if v.ebook != nil {
+		v.goToBlock(page)
+		return
+	}
 	if v.doc == nil {
 		return
 	}
@@ -290,16 +325,31 @@ func (v *viewer) setPage(page int) {
 func (v *viewer) scrollToPage() { v.tab.scrollToPage(v.layout()) }
 
 func (v *viewer) nextSpread() {
+	if v.ebook != nil {
+		v.stepChapter(1)
+		return
+	}
 	s := v.spread()
 	if last := s[len(s)-1]; last+1 < v.doc.PageCount() {
 		v.goTo(last + 1)
 	}
 }
 
-func (v *viewer) prevSpread() { v.goTo(v.page - 1) }
+func (v *viewer) prevSpread() {
+	if v.ebook != nil {
+		v.stepChapter(-1)
+		return
+	}
+	v.goTo(v.page - 1)
+}
 
-// zoom multiplies the shown size of the pages by f.
+// zoom multiplies the shown size of the pages, or of a reflowed book's
+// text, by f.
 func (v *viewer) zoom(f float32) {
+	if v.ebook != nil {
+		v.textSize = max(10, min(v.textSize*f, 48))
+		return
+	}
 	s := v.scaleOf(v.page)
 	if s == 0 {
 		return
@@ -446,7 +496,7 @@ func (v *viewer) view(c *ui.Context) {
 
 	// The pages fit in what the sidebar leaves.
 	v.viewW, v.viewH = w, h
-	if v.panel != panelNone && v.doc != nil {
+	if v.panel != panelNone && v.hasBook() {
 		v.viewW -= sidebarWidth
 	}
 	v.unloadOld()
@@ -489,7 +539,7 @@ func (v *viewer) view(c *ui.Context) {
 			ui.Column(c).Grow(1).Center().Children(func() { ui.Spinner(c) })
 		case v.openErr != nil:
 			message(c, v.openErr.Error(), t.Danger)
-		case v.doc == nil:
+		case !v.hasBook():
 			v.startScreen(c)
 		default:
 			// Stretched, so that the sidebar is as high as the window and
@@ -498,7 +548,11 @@ func (v *viewer) view(c *ui.Context) {
 				if v.panel != panelNone {
 					v.sidebar(c)
 				}
-				v.pageList(c)
+				if v.ebook != nil {
+					v.ebookView(c)
+				} else {
+					v.pageList(c)
+				}
 			})
 		}
 		v.linkDialog(c)
@@ -667,12 +721,13 @@ func message(c *ui.Context, text string, color ui.Color) {
 }
 
 func (v *viewer) toolbar(c *ui.Context) {
-	open := v.doc != nil
+	// open is set with a book of either kind, paged with a book of pages.
+	open, paged := v.hasBook(), v.doc != nil
 	ui.Toolbar(c, func() {
 		if ui.Button(c.Key("open"), "Open…").Clicked() {
 			v.chooseFile()
 		}
-		if ui.Button(c.Key("booklet"), "Booklet…").Disabled(!open).Clicked() {
+		if ui.Button(c.Key("booklet"), "Booklet…").Disabled(!paged).Clicked() {
 			v.booklet.open = true
 		}
 		// Book Info writes DjVu files alone.
@@ -691,6 +746,51 @@ func (v *viewer) toolbar(c *ui.Context) {
 			v.togglePanel(panelSearch)
 		}
 		ui.Spacer(c)
+		if v.ebook != nil {
+			v.chapterButtons(c)
+		} else {
+			v.pageButtons(c, paged)
+		}
+		ui.Spacer(c)
+		ui.Select(c.Key("layout"), &v.layoutName, layoutNames).Label("Layout").Disabled(!paged)
+		if ui.Button(c.Key("fitpage"), "Fit Page").Disabled(!paged || v.mode == fitPage).Clicked() {
+			v.mode = fitPage
+		}
+		if ui.Button(c.Key("fitwidth"), "Fit Width").Disabled(!paged || v.mode == fitWidth).Clicked() {
+			v.mode = fitWidth
+		}
+		if ui.Button(c.Key("zoomout"), "−").Label("Zoom out").Width(36).Disabled(!open).Clicked() {
+			v.zoom(1 / zoomStep)
+		}
+		switch {
+		case v.ebook != nil:
+			ui.Textf(c, "%.0f%%", v.textSize/defaultText*100).MinWidth(48)
+		case paged && v.page < len(v.sizes) && v.sizes[v.page].dpi > 0:
+			// 100% is the page at its printed size, on a 96-DIP inch.
+			ui.Textf(c, "%.0f%%", v.scaleOf(v.page)*float32(v.sizes[v.page].dpi)/96*100).MinWidth(48)
+		}
+		if ui.Button(c.Key("zoomin"), "+").Label("Zoom in").Width(36).Disabled(!open).Clicked() {
+			v.zoom(zoomStep)
+		}
+	}).Label("Viewer")
+}
+
+// chapterButtons go between the chapters of a reflowed book.
+func (v *viewer) chapterButtons(c *ui.Context) {
+	b := v.ebook
+	ch := v.chapterOf(v.page)
+	if ui.Button(c.Key("prev"), "‹").Label("Previous chapter").Width(36).Disabled(v.page == 0).Clicked() {
+		v.prevSpread()
+	}
+	ui.Textf(c, "Chapter %d / %d", ch+1, len(b.Chapters)).MinWidth(110)
+	if ui.Button(c.Key("next"), "›").Label("Next chapter").Width(36).Disabled(ch >= len(b.Chapters)-1).Clicked() {
+		v.nextSpread()
+	}
+}
+
+// pageButtons go between the spreads of a book of pages.
+func (v *viewer) pageButtons(c *ui.Context, open bool) {
+	{
 		pages := v.spread()
 		if ui.Button(c.Key("prev"), "‹").Label("Previous page").Width(36).
 			Disabled(!open || v.page == 0).Clicked() {
@@ -707,25 +807,7 @@ func (v *viewer) toolbar(c *ui.Context) {
 			Disabled(!open || pages[len(pages)-1] >= v.doc.PageCount()-1).Clicked() {
 			v.nextSpread()
 		}
-		ui.Spacer(c)
-		ui.Select(c.Key("layout"), &v.layoutName, layoutNames).Label("Layout").Disabled(!open)
-		if ui.Button(c.Key("fitpage"), "Fit Page").Disabled(!open || v.mode == fitPage).Clicked() {
-			v.mode = fitPage
-		}
-		if ui.Button(c.Key("fitwidth"), "Fit Width").Disabled(!open || v.mode == fitWidth).Clicked() {
-			v.mode = fitWidth
-		}
-		if ui.Button(c.Key("zoomout"), "−").Label("Zoom out").Width(36).Disabled(!open).Clicked() {
-			v.zoom(1 / zoomStep)
-		}
-		if open && v.page < len(v.sizes) && v.sizes[v.page].dpi > 0 {
-			// 100% is the page at its printed size, on a 96-DIP inch.
-			ui.Textf(c, "%.0f%%", v.scaleOf(v.page)*float32(v.sizes[v.page].dpi)/96*100).MinWidth(48)
-		}
-		if ui.Button(c.Key("zoomin"), "+").Label("Zoom in").Width(36).Disabled(!open).Clicked() {
-			v.zoom(zoomStep)
-		}
-	}).Label("Viewer")
+	}
 }
 
 func (v *viewer) shortcuts(c *ui.Context) {
@@ -733,7 +815,11 @@ func (v *viewer) shortcuts(c *ui.Context) {
 		v.chooseFile()
 	}
 	v.tabShortcuts(c)
-	if v.doc == nil {
+	if !v.hasBook() {
+		return
+	}
+	if v.ebook != nil {
+		v.ebookShortcuts(c)
 		return
 	}
 	switch {

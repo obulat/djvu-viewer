@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"djvu-viewer/epub"
 	"djvu-viewer/godjvu"
 	"djvu-viewer/library"
 
@@ -46,6 +47,15 @@ type tab struct {
 	search     searchState
 	recognizer recognizer
 
+	// ebook is the tab's book when it is reflowed, as EPUB, rather than of
+	// pages: doc is nil, and page is the block read. lines scrolls through
+	// its blocks; pictures are its pictures as shown.
+	ebook    *epub.Book
+	lines    ui.ListState
+	pictures map[string]*picture
+	// firstShown is the first block shown when the reader last scrolled.
+	firstShown int
+
 	// used is when the tab was last shown, of the viewer's count.
 	used int
 }
@@ -61,6 +71,7 @@ func newTab(path string) *tab {
 func (t *tab) reset() {
 	t.search.cancel()
 	t.doc, t.sizes = nil, nil
+	t.ebook, t.lines, t.pictures = nil, ui.ListState{}, map[string]*picture{}
 	t.cache = map[renderKey]*rendered{}
 	t.words = map[int][]godjvu.Word{}
 	t.links = map[int][]godjvu.Link{}
@@ -75,6 +86,20 @@ func (t *tab) reset() {
 func (t *tab) scrollToPage(l layout) {
 	t.jump = l.row(t.page)
 	t.pages.ScrollTo(t.jump, ui.Start)
+}
+
+// loaded reports whether the tab's book is open.
+func (t *tab) loaded() bool { return t.doc != nil || t.ebook != nil }
+
+// closeBook closes the tab's book, unless a page of it is rendering: that
+// frees it when done.
+func (t *tab) closeBook(v *viewer) {
+	if t.doc != nil && v.renderDoc != t.doc {
+		t.doc.Close()
+	}
+	if t.ebook != nil {
+		t.ebook.Close()
+	}
 }
 
 // title is what the tab bar and the window call the tab.
@@ -107,7 +132,7 @@ func (v *viewer) show(i int) {
 		return
 	}
 	v.tab = t
-	if t.doc == nil && t.path != "" && !t.loading && t.openErr == nil {
+	if !t.loaded() && t.path != "" && !t.loading && t.openErr == nil {
 		v.load(t, true)
 	}
 	v.shown()
@@ -140,10 +165,8 @@ func (v *viewer) closeTab(i int) {
 		return
 	}
 	t := v.tabs[i]
-	if t.doc != nil && v.renderDoc != t.doc {
-		t.doc.Close()
-	}
-	t.doc = nil
+	t.closeBook(v)
+	t.doc, t.ebook = nil, nil
 	t.search.cancel()
 	v.tabs = slices.Delete(v.tabs, i, i+1)
 	if len(v.tabs) == 0 {
@@ -167,7 +190,7 @@ func (v *viewer) closeTab(i int) {
 func (v *viewer) unloadOld() {
 	var loaded []*tab
 	for _, t := range v.tabs {
-		if t.doc != nil && t != v.tab {
+		if t.loaded() && t != v.tab {
 			loaded = append(loaded, t)
 		}
 	}
@@ -178,7 +201,7 @@ func (v *viewer) unloadOld() {
 		if t.working(v) {
 			continue
 		}
-		t.doc.Close()
+		t.closeBook(v)
 		t.reset()
 	}
 }
@@ -209,7 +232,7 @@ func (v *viewer) tabBar(c *ui.Context) {
 				el.Tooltip(tb.path)
 				el.Children(func() {
 					text := ui.Text(c, tb.title()).SingleLine().Grow(1).Shrink(1).MinWidth(0).FontSize(12)
-					if tb.doc == nil && tb.path != "" && !tb.loading {
+					if !tb.loaded() && tb.path != "" && !tb.loading {
 						text.TextColor(t.TextMuted)
 					}
 					if tb.loading {
@@ -260,9 +283,7 @@ func (v *viewer) reopen(path string) {
 		return
 	}
 	t := v.tabs[i]
-	if t.doc != nil && v.renderDoc != t.doc {
-		t.doc.Close()
-	}
+	t.closeBook(v)
 	t.reset()
 	v.show(i)
 	v.load(t, false)

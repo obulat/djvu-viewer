@@ -156,7 +156,7 @@ func (v *viewer) startSaving() {
 
 func (v *viewer) saveDialog(c *ui.Context) {
 	f := &v.saving
-	if v.doc == nil {
+	if !v.hasBook() {
 		f.open = false
 		return
 	}
