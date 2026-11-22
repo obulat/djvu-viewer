@@ -15,6 +15,15 @@ go run . path/to/book.djvu
 
 Or start it without a file and press ⌘O, or drop a book on the window.
 
+## Install as an app
+
+```bash
+go tool mygo build -skip-dmg
+ditto "build/darwin-arm64/DjVu Viewer.app" "/Applications/DjVu Viewer.app"
+```
+
+The app opens `.djvu` and `.djv` files (`mygo.json` declares them), so a double-click in Finder opens a book in it once it is the default: Finder's **Get Info ▸ Open with ▸ Change All…**. A book opened while the app runs replaces the one shown. Its icon is `resources/icon.png`.
+
 ## Recent books
 
 Books open again at the page they were left at. Without a book, the window lists the books opened lately: click one to open it, or right-click it to remove it from the list. **File › Open Recent** and the app's Dock menu list them too. The list and the pages are kept in `library.json`, beside the saved words, by package `library`, which like `wordlist` has no UI or platform code.

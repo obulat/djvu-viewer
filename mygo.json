@@ -1,0 +1,10 @@
+{
+  "name": "DjVu Viewer",
+  "slug": "djvu-viewer",
+  "identifier": "dev.djvuviewer.app",
+  "version": "0.1.0",
+  "out": "build",
+  "fileAssociations": [
+    { "ext": ["djvu", "djv"], "name": "DjVu Document", "mimeType": "image/vnd.djvu", "role": "Viewer" }
+  ]
+}
