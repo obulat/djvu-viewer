@@ -32,7 +32,7 @@ Books open again at the page they were left at. Without a book, the window lists
 
 Each book opens in a tab of its own; opening a book that is already open shows its tab. The tab bar appears once there are two. **File ▸ New Tab** (⌘T) shows the recent books, **Close Tab** (⌘W) closes one, and ⌃Tab, ⌃⇧Tab, ⌘⇧] and ⌘⇧[ or ⌘1–⌘9 go between them. Each tab keeps its own page, selection, search and contents.
 
-Only the five tabs shown last keep their books in memory. The others keep just the book's path, greyed in the tab bar, and open it again, at the page it was left at, when shown. A tab still recognizing text or searching stays open until it finishes.
+The tabs open when the app quits open again when it starts, each at its page, with the one shown then shown; a book that has been moved or deleted is left out. Only the five tabs shown last keep their books in memory. The others keep just the book's path, greyed in the tab bar, and open it again, at the page it was left at, when shown. A tab still recognizing text or searching stays open until it finishes.
 
 ## Scrolling
 

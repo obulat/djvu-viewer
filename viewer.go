@@ -445,6 +445,7 @@ func (v *viewer) view(c *ui.Context) {
 		v.viewW -= sidebarWidth
 	}
 	v.unloadOld()
+	v.rememberTabs()
 	if v.doc != nil {
 		if l := v.layout(); l != v.shownLayout {
 			// Rows of other spreads: back to the one read.

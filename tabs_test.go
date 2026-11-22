@@ -146,3 +146,47 @@ func TestTabsUnload(t *testing.T) {
 		t.Errorf("%d books open after showing the first; the third open: %v", loaded, v.tabs[2].doc != nil)
 	}
 }
+
+// The tabs open when the app quits open again when it starts, at their
+// pages, the one shown then shown and the others unloaded; a book opened
+// as the app starts, as from Finder, comes after them, shown.
+func TestRestoreTabs(t *testing.T) {
+	books := corpusBooks(t, 3)
+	v, _, pump := newTestViewer(t)
+	v.restoreTabs() // none yet: from here on, the tabs are written down
+	for i, b := range books {
+		v.open(b)
+		pump()
+		v.goTo(i + 2)
+		pump()
+	}
+	v.show(1)
+	pump()
+	v.savePages()
+
+	w, _, wpump := newTestViewer(t)
+	w.library = v.library
+	w.restoreTabs()
+	wpump()
+	if len(w.tabs) != 3 || w.path != books[1] || w.page != 3 || w.doc == nil {
+		t.Fatalf("restored %d tabs, showing %q at page %d", len(w.tabs), w.path, w.page+1)
+	}
+	if w.tabs[0].doc != nil || w.tabs[2].doc != nil || w.tabs[2].path != books[2] {
+		t.Fatal("tabs not shown were opened")
+	}
+	w.show(2)
+	wpump()
+	if w.path != books[2] || w.page != 4 {
+		t.Fatalf("third tab at %q, page %d", w.path, w.page+1)
+	}
+
+	x, _, xpump := newTestViewer(t)
+	x.library = v.library
+	x.open(books[2])
+	xpump()
+	x.restoreTabs()
+	xpump()
+	if len(x.tabs) != 3 || x.path != books[2] || x.tabs[0].path != books[0] {
+		t.Fatalf("with a book opened at launch: %d tabs, showing %q", len(x.tabs), x.path)
+	}
+}

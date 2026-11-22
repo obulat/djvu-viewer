@@ -50,3 +50,23 @@ func TestLibrary(t *testing.T) {
 		t.Fatalf("%d books, first %q", len(books), books[0].Path)
 	}
 }
+
+func TestTabs(t *testing.T) {
+	f := OpenFile(filepath.Join(t.TempDir(), "library.json"))
+	if tabs, _, err := f.Tabs(); err != nil || tabs != nil {
+		t.Fatalf("no tabs yet: %v, %v", tabs, err)
+	}
+	f.Opened("/a.djvu", "a", 9)
+	if err := f.SetTabs([]string{"/a.djvu", "/b.djvu"}, 1); err != nil {
+		t.Fatal(err)
+	}
+	// Books and tabs are kept apart.
+	f.SetPage("/a.djvu", 4)
+	tabs, active, err := f.Tabs()
+	if err != nil || len(tabs) != 2 || tabs[1] != "/b.djvu" || active != 1 {
+		t.Fatalf("tabs %v, %d, %v", tabs, active, err)
+	}
+	if books, _ := f.Recent(); len(books) != 1 || books[0].Page != 4 {
+		t.Fatalf("books %+v", books)
+	}
+}

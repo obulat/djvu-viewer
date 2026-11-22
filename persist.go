@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"maps"
 	"sync"
 	"time"
@@ -18,7 +19,14 @@ const pageDelay = 500 * time.Millisecond
 type saver struct {
 	mu    sync.Mutex
 	pages map[string]int
-	timer *time.Timer
+	// tabs are the paths of the tabs and the one shown, to write down;
+	// shownTabs what was last given, to tell a change. No tabs are
+	// written down until restored is set, by restoreTabs: those of the
+	// last run would be lost.
+	tabs      *savedTabs
+	shownTabs string
+	restored  bool
+	timer     *time.Timer
 	// texts counts the snapshots of recognized text; saved is the last of
 	// each book's written, so that an older one never overwrites it.
 	// writing is held through each write of one.
@@ -39,6 +47,12 @@ func (v *viewer) rememberPage(path string, page int) {
 		s.pages = map[string]int{}
 	}
 	s.pages[path] = page
+	s.later(v)
+}
+
+// later writes down what is remembered once pageDelay passes without
+// more. s.mu is held.
+func (s *saver) later(v *viewer) {
 	if s.timer == nil {
 		s.timer = time.AfterFunc(pageDelay, v.savePages)
 	} else {
@@ -46,15 +60,51 @@ func (v *viewer) rememberPage(path string, page int) {
 	}
 }
 
-// savePages writes down the pages remembered, from any goroutine.
+type savedTabs struct {
+	paths  []string
+	active int
+}
+
+// rememberTabs writes down the books open in tabs, if they changed, soon.
+func (v *viewer) rememberTabs() {
+	if v.library == nil || !v.saver.restored {
+		return
+	}
+	var paths []string
+	active := 0
+	for _, t := range v.tabs {
+		if t.path == "" {
+			continue
+		}
+		if t == v.tab {
+			active = len(paths)
+		}
+		paths = append(paths, t.path)
+	}
+	key := fmt.Sprint(paths, active)
+	s := &v.saver
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if key == s.shownTabs {
+		return
+	}
+	s.shownTabs = key
+	s.tabs = &savedTabs{paths, active}
+	s.later(v)
+}
+
+// savePages writes down the pages and tabs remembered, from any goroutine.
 func (v *viewer) savePages() {
 	s := &v.saver
 	s.mu.Lock()
-	pages := s.pages
-	s.pages = nil
+	pages, tabs := s.pages, s.tabs
+	s.pages, s.tabs = nil, nil
 	s.mu.Unlock()
 	for path, page := range pages {
 		v.library.SetPage(path, page)
+	}
+	if tabs != nil {
+		v.library.SetTabs(tabs.paths, tabs.active)
 	}
 }
 

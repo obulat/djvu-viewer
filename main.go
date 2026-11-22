@@ -33,6 +33,7 @@ func main() {
 			v.store = wordlist.OpenFile(filepath.Join(dir, "words.json"))
 			v.library = library.OpenFile(filepath.Join(dir, "library.json"))
 			v.ocrCache = ocr.NewCache(filepath.Join(dir, "ocr"))
+			v.restoreTabs()
 		} else {
 			log.Printf("words and recent books will not be kept: %v", err)
 		}

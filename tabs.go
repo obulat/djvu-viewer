@@ -1,10 +1,12 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 
 	"djvu-viewer/godjvu"
+	"djvu-viewer/library"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -264,4 +266,51 @@ func (v *viewer) reopen(path string) {
 	t.reset()
 	v.show(i)
 	v.load(t, false)
+}
+
+// restoreTabs opens the tabs of the last run again, before any opened
+// since: the one shown then is shown, and the others keep their path alone
+// until shown. A book that is gone is left out.
+func (v *viewer) restoreTabs() {
+	v.saver.restored = true
+	if v.library == nil {
+		return
+	}
+	paths, active, err := v.library.Tabs()
+	if err != nil || len(paths) == 0 {
+		return
+	}
+	books, _ := v.library.Recent()
+	var restored []*tab
+	shown := -1
+	for i, p := range paths {
+		if _, err := os.Stat(p); err != nil || slices.ContainsFunc(v.tabs, func(t *tab) bool { return t.path == p }) {
+			continue
+		}
+		if i == active {
+			shown = len(restored)
+		}
+		t := newTab(p)
+		// At the page it was left at; the book, once open, snaps it to
+		// its spread.
+		if j := slices.IndexFunc(books, func(b library.Book) bool { return b.Path == p }); j >= 0 {
+			t.page = books[j].Page
+		}
+		restored = append(restored, t)
+	}
+	if len(restored) == 0 {
+		return
+	}
+	// The start screen's tab gives way; a book opened at launch stays
+	// shown.
+	opened := slices.DeleteFunc(slices.Clone(v.tabs), func(t *tab) bool { return t.path == "" && !t.loading })
+	v.tabs = append(restored, opened...)
+	switch {
+	case len(opened) > 0:
+		v.tab = opened[len(opened)-1]
+		v.show(slices.Index(v.tabs, v.tab))
+	default:
+		v.tab = nil
+		v.show(max(shown, 0))
+	}
 }
