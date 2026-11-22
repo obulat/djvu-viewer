@@ -3,3 +3,4 @@
 *.png
 .claude/
 /build
+!/resources/icon.png
