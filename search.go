@@ -2,6 +2,7 @@ package main
 
 import (
 	"strings"
+	"sync/atomic"
 	"unicode"
 	"unicode/utf8"
 
@@ -32,6 +33,16 @@ type searchState struct {
 	// blank counts the pages searched that have no text at all.
 	blank int
 	focus bool
+	// stop, set, ends the search running.
+	stop *atomic.Bool
+}
+
+// cancel ends the search running, if any.
+func (s *searchState) cancel() {
+	if s.stop != nil {
+		s.stop.Store(true)
+	}
+	s.running = false
 }
 
 // searches counts the searches started, which tell a search's results
@@ -135,6 +146,7 @@ func snippet(ws []godjvu.Word, from, to int) string {
 // the hits back page by page.
 func (v *viewer) startSearch() {
 	s := &v.search
+	s.cancel()
 	s.gen = nextSearch()
 	s.asked, s.hits, s.current, s.done, s.blank = s.query, nil, -1, 0, 0
 	if strings.TrimSpace(s.query) == "" || v.doc == nil {
@@ -142,6 +154,8 @@ func (v *viewer) startSearch() {
 		return
 	}
 	s.running = true
+	stop := &atomic.Bool{}
+	s.stop = stop
 	gen, doc, query, from := s.gen, v.doc, s.query, v.page
 	// What was recognized, as it is now: the goroutine reads no state.
 	ocrText := map[int][]godjvu.Word{}
@@ -179,6 +193,9 @@ func (v *viewer) startSearch() {
 			})
 		}
 		for i := range n {
+			if stop.Load() {
+				return
+			}
 			ws, err := doc.Words(i)
 			if err == nil && len(ws) == 0 {
 				ws = ocrText[i]

@@ -138,6 +138,7 @@ func TestScrollThroughPages(t *testing.T) {
 	if b, ok := tt.Find(fmt.Sprintf("Page %d", v.page+1)); !ok || b.Y > 1000 || b.Y+b.H < toolbarRoom {
 		t.Errorf("page %d not in view: %+v", v.page+1, b)
 	}
+	v.savePages()
 	if books, _ := v.library.Recent(); books[0].Page != v.page {
 		t.Errorf("library keeps page %d, at %d", books[0].Page+1, v.page+1)
 	}
@@ -207,6 +208,13 @@ func TestDropFileOnWindow(t *testing.T) {
 	}
 	if _, ok := tt.Access("Page 1"); !ok {
 		t.Fatal("page 1 not shown after the drop")
+	}
+
+	// Another text file says so, and the book stays.
+	tt.DropFiles(450, 500, "/tmp/more.txt")
+	pump()
+	if _, ok := tt.Access("Page 1"); !ok || v.openErr != nil || !tt.HasText("more.txt is not a DjVu file") {
+		t.Fatalf("dropping a text file on a book: err %v, texts %q", v.openErr, tt.Texts())
 	}
 }
 
@@ -529,6 +537,7 @@ func TestRecentBooks(t *testing.T) {
 	v, tt, pump := testViewer(t)
 	v.goTo(5)
 	pump()
+	v.savePages()
 	path := v.path
 
 	w, tt, pump := newTestViewer(t)

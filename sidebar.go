@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"image"
+	neturl "net/url"
 	"strings"
 
 	"djvu-viewer/godjvu"
@@ -200,7 +201,33 @@ func (v *viewer) follow(url string, page int) {
 		v.notice = "The link leads to no page of this book: " + url
 		return
 	}
-	v.confirmURL = url
+	web, ok := webAddress(url)
+	if !ok {
+		v.notice = "The link is not to a web page, and is not opened: " + url
+		return
+	}
+	v.confirmURL = web
+}
+
+// webAddress returns link as an address for the browser, and whether it is
+// one: http, https or mailto, or a bare host as "www.example.com". Other
+// schemes, as file: or an app's own, could open what a book should not.
+func webAddress(link string) (string, bool) {
+	u, err := neturl.Parse(strings.TrimSpace(link))
+	if err != nil {
+		return "", false
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "http", "https":
+		return u.String(), u.Host != ""
+	case "mailto":
+		return u.String(), u.Opaque != ""
+	case "":
+		if strings.HasPrefix(strings.ToLower(u.Path), "www.") {
+			return "http://" + u.String(), true
+		}
+	}
+	return "", false
 }
 
 // linkDialog asks before opening a web address in the browser.

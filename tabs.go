@@ -57,6 +57,7 @@ func newTab(path string) *tab {
 // reset forgets all that was read of the book, keeping its path, its page
 // and its search.
 func (t *tab) reset() {
+	t.search.cancel()
 	t.doc, t.sizes = nil, nil
 	t.cache = map[renderKey]*rendered{}
 	t.words = map[int][]godjvu.Word{}
@@ -105,7 +106,7 @@ func (v *viewer) show(i int) {
 	}
 	v.tab = t
 	if t.doc == nil && t.path != "" && !t.loading && t.openErr == nil {
-		v.load(t)
+		v.load(t, true)
 	}
 	v.shown()
 }
@@ -141,6 +142,7 @@ func (v *viewer) closeTab(i int) {
 		t.doc.Close()
 	}
 	t.doc = nil
+	t.search.cancel()
 	v.tabs = slices.Delete(v.tabs, i, i+1)
 	if len(v.tabs) == 0 {
 		v.tabs = []*tab{newTab("")}
@@ -261,5 +263,5 @@ func (v *viewer) reopen(path string) {
 	}
 	t.reset()
 	v.show(i)
-	v.load(t)
+	v.load(t, false)
 }

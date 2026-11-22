@@ -29,8 +29,10 @@ type recognizer struct {
 	queue []int
 	busy  bool
 	page  int
-	// whole counts a run over all pages: done of total.
+	// whole counts a run over all pages: done of total. scanning is set
+	// while the pages without text are found, before.
 	done, total int
+	scanning    bool
 	stopped     bool
 	err         error
 
@@ -101,21 +103,50 @@ func recognized(t *ocr.BookText, page int) []godjvu.Word {
 	return ws
 }
 
-// hasTextLayer reports whether page has text of its own, not recognized.
-func (v *viewer) hasTextLayer(page int) bool {
-	ws, _ := v.doc.Words(page)
-	return len(ws) > 0
-}
+// recognize queues pages of the tab shown for recognition with the
+// dialog's settings.
+func (v *viewer) recognize(pages []int) { v.recognizeIn(v.tab, pages) }
 
-// recognize queues pages for recognition with the dialog's settings.
-func (v *viewer) recognize(pages []int) {
-	r := &v.recognizer
+func (v *viewer) recognizeIn(t *tab, pages []int) {
+	r := &t.recognizer
 	for _, p := range pages {
 		if !slices.Contains(r.queue, p) && !(r.busy && r.page == p) {
 			r.queue = append(r.queue, p)
 		}
 	}
-	v.recognizeNext()
+	v.recognizeNextIn(t)
+}
+
+// recognizeAll queues the pages of the tab shown that have no text, found
+// on a goroutine: reading every page's text layer takes a while.
+func (v *viewer) recognizeAll() {
+	t := v.tab
+	r := &t.recognizer
+	doc := t.doc
+	done := make(map[int]bool, len(r.text.Text))
+	for p := range r.text.Text {
+		done[p] = true
+	}
+	r.scanning = true
+	go func() {
+		var todo []int
+		for p := range doc.PageCount() {
+			if ws, _ := doc.Words(p); !done[p] && len(ws) == 0 {
+				todo = append(todo, p)
+			}
+		}
+		v.post(func() {
+			r.scanning = false
+			if doc != t.doc {
+				return
+			}
+			r.done, r.total = 0, len(todo)
+			if len(todo) == 0 {
+				v.notice = "Every page has text already"
+			}
+			v.recognizeIn(t, todo)
+		})
+	}()
 }
 
 // recognizeNext recognizes the next page of the queue of the tab shown
@@ -150,10 +181,8 @@ func (v *viewer) recognizeNextIn(t *tab) {
 			}
 			// Saved now and then in a run over the book, at once
 			// otherwise.
-			if v.ocrCache != nil && (len(r.queue) == 0 || r.done%10 == 0) {
-				if err := v.ocrCache.Save(text); err != nil {
-					r.err = err
-				}
+			if len(r.queue) == 0 || r.done%10 == 0 {
+				v.saveText(text, func(err error) { r.err = err })
 			}
 			if len(r.queue) == 0 && r.total > 0 {
 				v.notice = fmt.Sprintf("Recognized the text of %d pages", r.done)
@@ -340,6 +369,11 @@ func (v *viewer) recognizeDialog(c *ui.Context) {
 		ui.Checkbox(c.Key("auto"), &d.auto, "Recognize each page without text as I open it")
 
 		switch {
+		case r.scanning:
+			ui.Row(c).Gap(8).Children(func() {
+				ui.Spinner(c)
+				ui.Text(c, "Finding the pages without text…")
+			})
 		case r.total > 0:
 			ui.Row(c).Gap(8).Children(func() {
 				ui.Spinner(c)
@@ -363,20 +397,10 @@ func (v *viewer) recognizeDialog(c *ui.Context) {
 				r.err = nil
 				v.recognize(v.spread())
 			}
-			if ui.PrimaryButton(c.Key("all-pages"), "All Pages").Disabled(err != nil || r.total > 0).Clicked() {
+			if ui.PrimaryButton(c.Key("all-pages"), "All Pages").Disabled(err != nil || r.total > 0 || r.scanning).Clicked() {
 				v.applyRecognition()
 				r.err = nil
-				var todo []int
-				for p := range v.doc.PageCount() {
-					if r.text.Text[p] == nil && !v.hasTextLayer(p) {
-						todo = append(todo, p)
-					}
-				}
-				r.done, r.total = 0, len(todo)
-				if len(todo) == 0 {
-					v.notice = "Every page has text already"
-				}
-				v.recognize(todo)
+				v.recognizeAll()
 			}
 		})
 	}).Gap(10).Padding(20)

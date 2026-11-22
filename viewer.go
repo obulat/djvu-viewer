@@ -38,6 +38,9 @@ const (
 	boxStep  = 32
 	zoomStep = 1.25
 	maxCache = 16
+	// maxViewPixels bounds a page's rendering, against pages of absurd
+	// sizes: far beyond any screen.
+	maxViewPixels = 1 << 26
 	// pageGap is the space between the pages of a spread, in DIPs.
 	pageGap = 8
 )
@@ -113,6 +116,7 @@ type viewer struct {
 	// keeps what they found.
 	engines  func() []ocr.Engine
 	ocrCache *ocr.Cache
+	saver    saver
 
 	// post runs a change of the state on the main thread and redraws the
 	// window. Tests replace it, having no app loop.
@@ -156,12 +160,14 @@ func (v *viewer) open(path string) {
 			v.show(v.index() + 1)
 		}
 		t.path = path
-		v.load(t)
+		v.load(t, false)
 	})
 }
 
-// load opens t's book on a goroutine, at the page it was left at.
-func (v *viewer) load(t *tab) {
+// load opens t's book on a goroutine, at the page it was left at. Again,
+// for a tab that was unloaded, it is no new opening of the book: at the
+// tab's page, the recent books as they are.
+func (v *viewer) load(t *tab, again bool) {
 	t.loading, t.openErr = true, nil
 	path := t.path
 	go func() {
@@ -186,9 +192,17 @@ func (v *viewer) load(t *tab) {
 			t.reset()
 			t.doc, t.sizes = doc, sizes
 			var book *library.Book
-			if v.library != nil {
+			switch {
+			case again && v.library != nil:
+				if books, err := v.library.Recent(); err == nil {
+					if i := slices.IndexFunc(books, func(b library.Book) bool { return b.Path == path }); i >= 0 {
+						book = &books[i]
+					}
+				}
+			case v.library != nil:
 				// Back where the book was left; the next frame snaps the
 				// page to its spread.
+				v.savePages()
 				if b, err := v.library.Opened(path, bookTitle(path), doc.PageCount()); err == nil {
 					t.page = b.Page
 					book = &b
@@ -196,7 +210,7 @@ func (v *viewer) load(t *tab) {
 				v.recent = nil
 			}
 			v.loadRecognition(t, book)
-			if v.opened != nil {
+			if !again && v.opened != nil {
 				v.opened(path)
 			}
 			t.page = v.layout().spread(t.page, doc.PageCount())[0]
@@ -231,7 +245,8 @@ func (v *viewer) openDropped(files []string) {
 			return
 		}
 	}
-	v.openErr = fmt.Errorf("%s is not a DjVu file", filepath.Base(files[0]))
+	// A toast: the tab's book, if any, stays shown.
+	v.notice = fmt.Sprintf("%s is not a DjVu file", filepath.Base(files[0]))
 }
 
 func (v *viewer) layout() layout { return layoutNamed(v.layoutName) }
@@ -263,9 +278,7 @@ func (v *viewer) setPage(page int) {
 		return
 	}
 	v.page = page
-	if v.library != nil {
-		v.library.SetPage(v.path, page)
-	}
+	v.rememberPage(v.path, page)
 }
 
 // scrollToPage scrolls the pages to the top of the spread read.
@@ -389,8 +402,9 @@ func renderPage(k renderKey) *rendered {
 	pw, ph := float32(info.Width), float32(info.Height)
 	s := scaleFor(k, pw, ph)
 	w, h := pw*s, ph*s
-	// Render at the screen's pixels, but no finer than the scan itself.
-	px := min(float64(pixelsPerDIP*s), 1)
+	// Render at the screen's pixels, but no finer than the scan itself,
+	// nor past maxViewPixels.
+	px := min(float64(pixelsPerDIP*s), 1, math.Sqrt(maxViewPixels/(float64(pw)*float64(ph))))
 	img, err := k.doc.Render(k.page,
 		max(1, int(math.Round(float64(pw)*px))),
 		max(1, int(math.Round(float64(ph)*px))))

@@ -26,6 +26,8 @@ func main() {
 	mygo.App.OnOpenFile(func(path string) {
 		v.open(path)
 	})
+	// The page the reader stopped on, if not yet written down.
+	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { v.savePages() })
 	mygo.App.WhenReady(func() {
 		if dir, err := mygo.App.Path(mygo.PathUserData); err == nil {
 			v.store = wordlist.OpenFile(filepath.Join(dir, "words.json"))

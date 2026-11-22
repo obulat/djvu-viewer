@@ -12,6 +12,7 @@ import (
 	"image"
 	"slices"
 	"strings"
+	"sync"
 
 	"golang.org/x/text/language"
 	"golang.org/x/text/language/display"
@@ -58,15 +59,22 @@ var ErrUnavailable = errors.New("ocr: the engine cannot run here")
 // an engine adds itself.
 var engines []func() Engine
 
-// Engines returns the engines the system has, best first.
+var (
+	found     []Engine
+	foundOnce sync.Once
+)
+
+// Engines returns the engines the system has, best first: the same ones
+// each time, which keep what they learned, as their languages.
 func Engines() []Engine {
-	var out []Engine
-	for _, f := range engines {
-		if e := f(); e != nil {
-			out = append(out, e)
+	foundOnce.Do(func() {
+		for _, f := range engines {
+			if e := f(); e != nil {
+				found = append(found, e)
+			}
 		}
-	}
-	return out
+	})
+	return slices.Clone(found)
 }
 
 // Named returns the engine called name, or the best there is for "".

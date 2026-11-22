@@ -17,6 +17,8 @@ func (v *viewer) recentBooks() []library.Book {
 		return nil
 	}
 	if v.recent == nil {
+		// With the pages the books were left at, not yet written down.
+		v.savePages()
 		books, _ := v.library.Recent()
 		v.recent = []library.Book{}
 		for _, b := range books {
