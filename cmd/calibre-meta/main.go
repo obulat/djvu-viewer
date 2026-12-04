@@ -17,7 +17,7 @@ import (
 	"strconv"
 	"strings"
 
-	"djvu-viewer/godjvu"
+	djvu "github.com/obulat/go-djvu"
 )
 
 type book struct {
@@ -101,7 +101,7 @@ func main() {
 	for _, b := range books {
 		path := filepath.Join(flag.Arg(1), b.File)
 		err := func() error {
-			doc, err := godjvu.Open(path)
+			doc, err := djvu.Open(path)
 			if err != nil {
 				return err
 			}
@@ -132,7 +132,7 @@ func main() {
 			if *dry {
 				return nil
 			}
-			return doc.WriteFile(path, godjvu.Changes{Metadata: &m})
+			return doc.WriteFile(path, djvu.Changes{Metadata: &m})
 		}()
 		if err != nil {
 			failed++

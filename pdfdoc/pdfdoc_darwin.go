@@ -15,7 +15,7 @@ import (
 	"unicode/utf16"
 	"unsafe"
 
-	"djvu-viewer/godjvu"
+	djvu "github.com/obulat/go-djvu"
 
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
@@ -228,13 +228,13 @@ func (d *Document) geometry(i int) (geometry, error) {
 }
 
 // PageInfo returns page i's size in pixels at DPI.
-func (d *Document) PageInfo(i int) (godjvu.PageInfo, error) {
+func (d *Document) PageInfo(i int) (djvu.PageInfo, error) {
 	g, err := d.geometry(i)
 	if err != nil {
-		return godjvu.PageInfo{}, err
+		return djvu.PageInfo{}, err
 	}
 	w, h := g.pixels()
-	return godjvu.PageInfo{Width: w, Height: h, DPI: DPI}, nil
+	return djvu.PageInfo{Width: w, Height: h, DPI: DPI}, nil
 }
 
 // Render draws page i to w×h pixels, on white.
@@ -243,7 +243,7 @@ func (d *Document) Render(i, w, h int) (*image.RGBA, error) {
 	if err != nil {
 		return nil, err
 	}
-	if w <= 0 || h <= 0 || w*h > godjvu.MaxRenderPixels {
+	if w <= 0 || h <= 0 || w*h > djvu.MaxRenderPixels {
 		return nil, fmt.Errorf("pdfdoc: bad render size %dx%d", w, h)
 	}
 	d.mu.Lock()
@@ -285,7 +285,7 @@ func (d *Document) Render(i, w, h int) (*image.RGBA, error) {
 
 // Words returns page i's words in the order the page's text has them,
 // with their boxes in the page's pixels.
-func (d *Document) Words(i int) ([]godjvu.Word, error) {
+func (d *Document) Words(i int) ([]djvu.Word, error) {
 	g, err := d.geometry(i)
 	if err != nil {
 		return nil, err
@@ -295,7 +295,7 @@ func (d *Document) Words(i int) ([]godjvu.Word, error) {
 	if d.kit == 0 {
 		return nil, nil
 	}
-	var words []godjvu.Word
+	var words []djvu.Word
 	withPool(func() {
 		page := d.kit.Send(sel("pageAtIndex:"), uint(i))
 		if page == 0 {
@@ -345,7 +345,7 @@ func (d *Document) Words(i int) ([]godjvu.Word, error) {
 				line++
 			}
 			newLine, lastBox = false, box
-			words = append(words, godjvu.Word{Text: string(utf16.Decode(units[from:at])), Box: box, Line: line})
+			words = append(words, djvu.Word{Text: string(utf16.Decode(units[from:at])), Box: box, Line: line})
 		}
 	})
 	return words, nil
@@ -362,13 +362,13 @@ func decode(u []uint16) (rune, int) {
 
 // Outline returns the document's outline, its entries leading to pages
 // as "#12" for page 12, or to web addresses.
-func (d *Document) Outline() ([]*godjvu.Bookmark, error) {
+func (d *Document) Outline() ([]*djvu.Bookmark, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.kit == 0 {
 		return nil, nil
 	}
-	var out []*godjvu.Bookmark
+	var out []*djvu.Bookmark
 	withPool(func() {
 		root := d.kit.Send(sel("outlineRoot"))
 		if root != 0 {
@@ -378,14 +378,14 @@ func (d *Document) Outline() ([]*godjvu.Bookmark, error) {
 	return out, nil
 }
 
-func (d *Document) bookmarks(node objc.ID, depth int) []*godjvu.Bookmark {
+func (d *Document) bookmarks(node objc.ID, depth int) []*djvu.Bookmark {
 	if depth > 64 {
 		return nil
 	}
-	var out []*godjvu.Bookmark
+	var out []*djvu.Bookmark
 	for k := range int(objc.Send[uint](node, sel("numberOfChildren"))) {
 		child := node.Send(sel("childAtIndex:"), uint(k))
-		b := &godjvu.Bookmark{Title: strings.TrimSpace(goString(child.Send(sel("label"))))}
+		b := &djvu.Bookmark{Title: strings.TrimSpace(goString(child.Send(sel("label"))))}
 		b.URL = d.target(child.Send(sel("destination")), child.Send(sel("action")))
 		b.Children = d.bookmarks(child, depth+1)
 		out = append(out, b)
@@ -418,7 +418,7 @@ func responds(o objc.ID, name string) bool {
 }
 
 // Links returns page i's links, their boxes in the page's pixels.
-func (d *Document) Links(i int) ([]godjvu.Link, error) {
+func (d *Document) Links(i int) ([]djvu.Link, error) {
 	g, err := d.geometry(i)
 	if err != nil {
 		return nil, err
@@ -428,7 +428,7 @@ func (d *Document) Links(i int) ([]godjvu.Link, error) {
 	if d.kit == 0 {
 		return nil, nil
 	}
-	var links []godjvu.Link
+	var links []djvu.Link
 	withPool(func() {
 		page := d.kit.Send(sel("pageAtIndex:"), uint(i))
 		if page == 0 {
@@ -450,7 +450,7 @@ func (d *Document) Links(i int) ([]godjvu.Link, error) {
 				continue
 			}
 			box := g.box(objc.Send[cgRect](a, sel("bounds")))
-			links = append(links, godjvu.Link{URL: url, Shape: "rect", Box: box})
+			links = append(links, djvu.Link{URL: url, Shape: "rect", Box: box})
 		}
 	})
 	return links, nil

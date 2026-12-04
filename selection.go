@@ -5,7 +5,7 @@ import (
 	"strings"
 	"time"
 
-	"djvu-viewer/godjvu"
+	djvu "github.com/obulat/go-djvu"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -43,7 +43,7 @@ type press struct {
 const dragThreshold = 3
 
 // wordsOf returns a page's words, decoding its text the first time.
-func (v *viewer) wordsOf(page int) []godjvu.Word {
+func (v *viewer) wordsOf(page int) []djvu.Word {
 	if ws, ok := v.words[page]; ok {
 		return ws
 	}
@@ -60,7 +60,7 @@ func (v *viewer) wordsOf(page int) []godjvu.Word {
 // nearestWord returns the index of the word under (x, y), in page pixels,
 // or else the nearest, by distance across lines counting more than along
 // them.
-func nearestWord(ws []godjvu.Word, x, y int) int {
+func nearestWord(ws []djvu.Word, x, y int) int {
 	best, bestD := -1, 0
 	for i, w := range ws {
 		dx := max(w.Box.Min.X-x, 0, x-w.Box.Max.X+1)
@@ -73,7 +73,7 @@ func nearestWord(ws []godjvu.Word, x, y int) int {
 }
 
 // wordAt returns the index of the word under (x, y), or -1.
-func wordAt(ws []godjvu.Word, x, y int) int {
+func wordAt(ws []djvu.Word, x, y int) int {
 	for i, w := range ws {
 		if image.Pt(x, y).In(w.Box) {
 			return i
@@ -84,7 +84,7 @@ func wordAt(ws []godjvu.Word, x, y int) int {
 
 // selectedText is the words from..to, a space between words of a line and
 // a newline between lines.
-func selectedText(ws []godjvu.Word, from, to int) string {
+func selectedText(ws []djvu.Word, from, to int) string {
 	var b strings.Builder
 	for i := from; i <= to; i++ {
 		if i > from {
@@ -101,7 +101,7 @@ func selectedText(ws []godjvu.Word, from, to int) string {
 
 // highlights returns a box for each line of the words from..to, in page
 // pixels.
-func highlights(ws []godjvu.Word, from, to int) []image.Rectangle {
+func highlights(ws []djvu.Word, from, to int) []image.Rectangle {
 	var boxes []image.Rectangle
 	for i := from; i <= to; i++ {
 		if i > from && ws[i].Line == ws[i-1].Line {

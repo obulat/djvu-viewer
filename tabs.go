@@ -5,9 +5,9 @@ import (
 	"path/filepath"
 	"slices"
 
-	"djvu-viewer/epub"
-	"djvu-viewer/godjvu"
-	"djvu-viewer/library"
+	"github.com/obulat/djvu-viewer/epub"
+	"github.com/obulat/djvu-viewer/library"
+	djvu "github.com/obulat/go-djvu"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -38,8 +38,8 @@ type tab struct {
 	cache map[renderKey]*rendered
 	// words and links hold the book's pages' words and links, by page,
 	// once read.
-	words    map[int][]godjvu.Word
-	links    map[int][]godjvu.Link
+	words    map[int][]djvu.Word
+	links    map[int][]djvu.Link
 	sel      selection
 	pressing *press
 
@@ -75,8 +75,8 @@ func (t *tab) reset() {
 	t.doc, t.sizes = nil, nil
 	t.ebook, t.lines, t.pictures = nil, ui.ListState{}, map[string]*picture{}
 	t.cache = map[renderKey]*rendered{}
-	t.words = map[int][]godjvu.Word{}
-	t.links = map[int][]godjvu.Link{}
+	t.words = map[int][]djvu.Word{}
+	t.links = map[int][]djvu.Link{}
 	t.sel, t.pressing = selection{}, nil
 	t.pages, t.jump = ui.ListState{}, -1
 	t.contents = contentsState{}

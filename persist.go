@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"djvu-viewer/ocr"
+	"github.com/obulat/djvu-viewer/ocr"
 )
 
 // pageDelay is how long the reader stays on a page before it is written

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"djvu-viewer/epub"
+	"github.com/obulat/djvu-viewer/epub"
 
 	"github.com/egoist/mygo/ui"
 )

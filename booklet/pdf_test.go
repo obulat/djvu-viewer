@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"testing"
 
-	"djvu-viewer/godjvu"
+	djvu "github.com/obulat/go-djvu"
 )
 
 // fakeBook has pages of one size, gray or colored.
@@ -20,8 +20,8 @@ type fakeBook struct {
 
 func (f fakeBook) PageCount() int { return f.pages }
 
-func (f fakeBook) PageInfo(int) (godjvu.PageInfo, error) {
-	return godjvu.PageInfo{Width: 500, Height: 800, DPI: 100}, nil
+func (f fakeBook) PageInfo(int) (djvu.PageInfo, error) {
+	return djvu.PageInfo{Width: 500, Height: 800, DPI: 100}, nil
 }
 
 func (f fakeBook) Render(_, w, h int) (*image.RGBA, error) {
@@ -102,7 +102,7 @@ func TestWriteRealBook(t *testing.T) {
 	if path == "" || out == "" {
 		t.Skip("set DJVU_TEST_FILE and DJVU_BOOKLET_OUT")
 	}
-	doc, err := godjvu.Open(path)
+	doc, err := djvu.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}

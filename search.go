@@ -6,8 +6,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"djvu-viewer/godjvu"
-	"djvu-viewer/wordlist"
+	"github.com/obulat/djvu-viewer/wordlist"
+	djvu "github.com/obulat/go-djvu"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -67,7 +67,7 @@ type searchWord struct {
 	from, to int
 }
 
-func searchWords(ws []godjvu.Word) []searchWord {
+func searchWords(ws []djvu.Word) []searchWord {
 	var out []searchWord
 	for i := 0; i < len(ws); i++ {
 		w := searchWord{text: ws[i].Text, from: i, to: i}
@@ -87,7 +87,7 @@ func searchWords(ws []godjvu.Word) []searchWord {
 // findIn returns where query is among a page's words: a word holding it,
 // or for several words, words ending with the first, then the middle ones,
 // then one starting with the last.
-func findIn(ws []godjvu.Word, query string) [][2]int {
+func findIn(ws []djvu.Word, query string) [][2]int {
 	q := strings.Fields(fold(query))
 	for i := range q {
 		q[i] = wordlist.CleanWord(q[i])
@@ -126,7 +126,7 @@ func findIn(ws []godjvu.Word, query string) [][2]int {
 }
 
 // snippet is the words around from..to, for the list of hits.
-func snippet(ws []godjvu.Word, from, to int) string {
+func snippet(ws []djvu.Word, from, to int) string {
 	a, b := max(0, from-5), min(len(ws)-1, to+5)
 	ts := make([]wordlist.Token, 0, b-a+1)
 	for i := a; i <= b; i++ {
@@ -171,7 +171,7 @@ func (v *viewer) startSearch() {
 	s.stop = stop
 	gen, doc, query, from := s.gen, v.doc, s.query, v.page
 	// What was recognized, as it is now: the goroutine reads no state.
-	ocrText := map[int][]godjvu.Word{}
+	ocrText := map[int][]djvu.Word{}
 	for p := range v.recognizer.text.Text {
 		ocrText[p] = recognized(v.recognizer.text, p)
 	}

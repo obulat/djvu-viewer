@@ -6,9 +6,9 @@ import (
 	"strings"
 	"unicode"
 
-	"djvu-viewer/epub"
-	"djvu-viewer/godjvu"
-	"djvu-viewer/wordlist"
+	"github.com/obulat/djvu-viewer/epub"
+	"github.com/obulat/djvu-viewer/wordlist"
+	djvu "github.com/obulat/go-djvu"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -72,10 +72,10 @@ func (v *viewer) stepChapter(d int) {
 
 // ebookOutline is the book's contents as bookmarks to blocks, "#12" for
 // block 12, counted from 1.
-func ebookOutline(es []*epub.Entry) []*godjvu.Bookmark {
-	var out []*godjvu.Bookmark
+func ebookOutline(es []*epub.Entry) []*djvu.Bookmark {
+	var out []*djvu.Bookmark
 	for _, e := range es {
-		out = append(out, &godjvu.Bookmark{Title: e.Title, URL: fmt.Sprintf("#%d", e.Block+1), Children: ebookOutline(e.Children)})
+		out = append(out, &djvu.Bookmark{Title: e.Title, URL: fmt.Sprintf("#%d", e.Block+1), Children: ebookOutline(e.Children)})
 	}
 	return out
 }

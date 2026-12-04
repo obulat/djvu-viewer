@@ -1,28 +1,62 @@
 # DjVu Viewer
 
-A DjVu reader in Go. The window is native UI from [MyGo](https://github.com/egoist/mygo); pages are rendered by `godjvu`, a pure-Go decoder written from the DjVu specification. It builds without cgo.
+[![CI](https://github.com/obulat/djvu-viewer/actions/workflows/ci.yml/badge.svg)](https://github.com/obulat/djvu-viewer/actions/workflows/ci.yml)
 
-## Requirements
+A fast, native reader for DjVu, PDF and EPUB books on macOS, written in Go without cgo. DjVu pages are drawn by [go-djvu](https://github.com/obulat/go-djvu), a pure-Go decoder that matches DjVuLibre pixel for pixel; PDFs by macOS's own engine; EPUBs are set as pages, one or two side by side.
 
-- Go 1.27.3+
-- To run the tests only: DjVuLibre's command-line tools, which they compare against (`brew install djvulibre`).
+![A 1909 DjVu scan of Studies in Lowland Scots, searched for "Scots", the hits highlighted on the page and listed in the sidebar](docs/screenshot.png)
 
-## Run
+![Pushkin's poem Winter Morning as an EPUB, set as two pages side by side, a stanza going on over the page](docs/epub.png)
+
+## What it does
+
+- **DjVu, PDF and EPUB** in tabs, the five shown last kept in memory, and restored when the app starts again.
+- **Pages that scroll** one under another, one or two side by side, at fit page, fit width or any zoom, rendered at screen size: a 3400×4700 colour scan in about 70 ms.
+- **Text**: select and copy it, search the whole book with hits highlighted, follow the table of contents and links.
+- **OCR in any language** for scans without text, with Apple Vision or Tesseract, kept per book.
+- **Save words** with their sentence, a translation and a note, and export them for Anki.
+- **Edit a DjVu book's metadata and table of contents**, written back as DjVuLibre's tools read it.
+- **Print booklets**: pages imposed two to a side, folded into signatures.
+- **EPUB as a book**: chapters cut into pages that fit the window, paragraphs going on over the page between lines, or one column to scroll.
+
+## Install
+
+There is no signed release yet; build it with Go 1.27.4 or later on macOS:
+
+```bash
+git clone https://github.com/obulat/djvu-viewer
+cd djvu-viewer
+go tool mygo build -skip-dmg
+ditto "build/darwin-arm64/DjVu Viewer.app" "/Applications/DjVu Viewer.app"
+```
+
+The app opens `.djvu`, `.djv`, `.pdf` and `.epub` files (`mygo.json` declares them): choose it in Finder's **Open With**, or make it the default with **Get Info ▸ Open with ▸ Change All…**. A book opened while the app runs opens in a tab of its own. To run it from the source instead:
 
 ```bash
 go run . path/to/book.djvu
 ```
 
-Or start it without a file and press ⌘O, or drop a book on the window.
+## How it was made
 
-## Install as an app
+DjVu Viewer and go-djvu were written by Claude (Anthropic's Claude Code, with Claude Opus 5.5) in conversation with [Olga Bulat](https://github.com/obulat), who asked for each feature, set the rules, and read her own library with it. The DjVu decoder is clean-room: written from the DjVu v3 specification without reading DjVuLibre's source, with DjVuLibre's command-line tools used only as a black box to compare against; the [go-djvu README](https://github.com/obulat/go-djvu) records the spec's errors that testing found. Everything else was built the same way, test first against real books: the screenshots above are frames of the app's own test renderer.
 
-```bash
-go tool mygo build -skip-dmg
-ditto "build/darwin-arm64/DjVu Viewer.app" "/Applications/DjVu Viewer.app"
-```
+## How it is built
 
-The app opens `.djvu` and `.djv` files (`mygo.json` declares them), so a double-click in Finder opens a book in it once it is the default: Finder's **Get Info ▸ Open with ▸ Change All…**. A book opened while the app runs replaces the one shown. Its icon is `resources/icon.png`.
+The window is native UI from [MyGo](https://github.com/egoist/mygo), in Go. The packages:
+
+| Package | What it is |
+|---|---|
+| [`go-djvu`](https://github.com/obulat/go-djvu) | DjVu: decoding, rendering, text, outlines, links, metadata, writing |
+| `pdfdoc` | PDF through CoreGraphics and PDFKit, called without cgo via [purego](https://github.com/ebitengine/purego) |
+| `epub` | EPUB 2 and 3: chapters as blocks, contents, metadata, pictures |
+| `ocr` | Text recognition behind one interface: Apple Vision, Tesseract |
+| `library`, `wordlist` | Recent books, tabs and saved words, as JSON: no UI, no platform code |
+| `booklet` | Booklet imposition and its PDF |
+| `cmd/calibre-meta` | Writes a Calibre library's metadata into its DjVu books |
+
+## Privacy
+
+Everything stays on the Mac. Books are read where they are; recent books, tabs, saved words and recognized text are kept in `~/Library/Application Support/DjVu Viewer/`. Apple Vision recognizes text on the device, and Tesseract runs locally. The app goes online only to open a web link from a book, after asking.
 
 ## Recent books
 
@@ -112,10 +146,10 @@ The tests need a real book, since none ships with the repository:
 DJVU_TEST_FILE=path/to/book.djvu DJVU_CORPUS=path/to/books go test ./...
 ```
 
-`DJVU_CORPUS` adds the decoder's comparisons over a whole library; see `godjvu/README.md`.
+`DJVU_CORPUS` adds comparisons over a whole library. The decoder's own tests, which compare with DjVuLibre's tools, are in [go-djvu](https://github.com/obulat/go-djvu). Tests that need a book skip themselves without one.
 
 `DJVU_TEST_SHOT=out.png` also saves the viewer's first frame.
 
 ## License
 
-The app doesn't link DjVuLibre, so its GPL doesn't bind a build of it. `godjvu` was written without reading DjVuLibre's source (see `godjvu/README.md`); the tests only run DjVuLibre's command-line tools to compare output.
+[MIT](LICENSE). The app doesn't link DjVuLibre, so its GPL doesn't bind a build of it: go-djvu was written without reading DjVuLibre's source, and the tests only run DjVuLibre's command-line tools to compare output.

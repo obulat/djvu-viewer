@@ -6,7 +6,7 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"djvu-viewer/epub"
+	"github.com/obulat/djvu-viewer/epub"
 
 	"github.com/egoist/mygo/ui"
 )

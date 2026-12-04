@@ -10,7 +10,7 @@ import (
 	"io"
 	"math"
 
-	"djvu-viewer/godjvu"
+	djvu "github.com/obulat/go-djvu"
 )
 
 // Paper is a paper size in PDF points, portrait.
@@ -25,10 +25,10 @@ var (
 	Letter = Paper{"Letter", 612, 792}
 )
 
-// Source is a book to print: a *godjvu.Document.
+// Source is a book to print: a *djvu.Document.
 type Source interface {
 	PageCount() int
-	PageInfo(i int) (godjvu.PageInfo, error)
+	PageInfo(i int) (djvu.PageInfo, error)
 	Render(i, w, h int) (*image.RGBA, error)
 }
 

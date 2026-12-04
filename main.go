@@ -1,5 +1,5 @@
 // Djvu-viewer opens DjVu books in a native MyGo window, rendering pages with
-// the pure-Go decoder in package godjvu.
+// the pure-Go decoder in package djvu.
 //
 //	go run . [book.djvu]
 package main
@@ -8,9 +8,9 @@ import (
 	"log"
 	"path/filepath"
 
-	"djvu-viewer/library"
-	"djvu-viewer/ocr"
-	"djvu-viewer/wordlist"
+	"github.com/obulat/djvu-viewer/library"
+	"github.com/obulat/djvu-viewer/ocr"
+	"github.com/obulat/djvu-viewer/wordlist"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"

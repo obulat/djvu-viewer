@@ -7,9 +7,9 @@ import (
 	"slices"
 	"strings"
 
-	"djvu-viewer/godjvu"
-	"djvu-viewer/library"
-	"djvu-viewer/ocr"
+	"github.com/obulat/djvu-viewer/library"
+	"github.com/obulat/djvu-viewer/ocr"
+	djvu "github.com/obulat/go-djvu"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -80,7 +80,7 @@ func (v *viewer) loadRecognition(t *tab, b *library.Book) {
 }
 
 // recognized returns a page's recognized words as page words, nil if none.
-func recognized(t *ocr.BookText, page int) []godjvu.Word {
+func recognized(t *ocr.BookText, page int) []djvu.Word {
 	if t == nil {
 		return nil
 	}
@@ -88,7 +88,7 @@ func recognized(t *ocr.BookText, page int) []godjvu.Word {
 	if pt == nil {
 		return nil
 	}
-	ws := make([]godjvu.Word, 0, len(pt.Words))
+	ws := make([]djvu.Word, 0, len(pt.Words))
 	for _, w := range pt.Words {
 		text := strings.TrimSpace(strings.Map(func(r rune) rune {
 			if r < ' ' {
@@ -97,7 +97,7 @@ func recognized(t *ocr.BookText, page int) []godjvu.Word {
 			return r
 		}, w.Text))
 		if text != "" {
-			ws = append(ws, godjvu.Word{Text: text, Box: w.Box, Line: w.Line})
+			ws = append(ws, djvu.Word{Text: text, Box: w.Box, Line: w.Line})
 		}
 	}
 	return ws

@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"djvu-viewer/library"
+	"github.com/obulat/djvu-viewer/library"
 
 	"github.com/egoist/mygo/ui"
 )

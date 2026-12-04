@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"djvu-viewer/godjvu"
+	djvu "github.com/obulat/go-djvu"
 )
 
 func TestTessTag(t *testing.T) {
@@ -59,7 +59,7 @@ func TestEnginesReadAPage(t *testing.T) {
 	if path == "" {
 		t.Skip("set DJVU_TEST_FILE")
 	}
-	d, err := godjvu.Open(path)
+	d, err := djvu.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}

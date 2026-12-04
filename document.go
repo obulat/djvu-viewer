@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"djvu-viewer/godjvu"
-	"djvu-viewer/pdfdoc"
+	"github.com/obulat/djvu-viewer/pdfdoc"
+	djvu "github.com/obulat/go-djvu"
 )
 
 // document is a book of pages, as DjVu and PDF have: what the viewer
@@ -15,20 +15,20 @@ import (
 type document interface {
 	PageCount() int
 	// PageInfo, Words and Links measure in the page's pixels.
-	PageInfo(i int) (godjvu.PageInfo, error)
+	PageInfo(i int) (djvu.PageInfo, error)
 	Render(i, w, h int) (*image.RGBA, error)
-	Words(i int) ([]godjvu.Word, error)
-	Links(i int) ([]godjvu.Link, error)
-	Outline() ([]*godjvu.Bookmark, error)
+	Words(i int) ([]djvu.Word, error)
+	Links(i int) ([]djvu.Link, error)
+	Outline() ([]*djvu.Bookmark, error)
 	PageOf(url string, from int) (int, bool)
 	Metadata() (map[string]string, error)
 	Close()
 }
 
 // djvuDocument is a DjVu book as a document.
-type djvuDocument struct{ *godjvu.Document }
+type djvuDocument struct{ *djvu.Document }
 
-func (d djvuDocument) Links(i int) ([]godjvu.Link, error) {
+func (d djvuDocument) Links(i int) ([]djvu.Link, error) {
 	a, err := d.Annotations(i)
 	if err != nil {
 		return nil, err
@@ -62,7 +62,7 @@ func openDocument(path string) (document, error) {
 		}
 		return d, nil
 	}
-	d, err := godjvu.Open(path)
+	d, err := djvu.Open(path)
 	if err != nil {
 		return nil, err
 	}

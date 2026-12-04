@@ -10,8 +10,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"djvu-viewer/godjvu"
-	"djvu-viewer/wordlist"
+	"github.com/obulat/djvu-viewer/wordlist"
+	djvu "github.com/obulat/go-djvu"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -40,7 +40,7 @@ type wordsPanel struct {
 // heading, a signature or a title page's lines, breaks sentences before and
 // after it: nothing else would end them. A paragraph's short last line
 // ends in a stop, and stays part of its sentence.
-func tokens(ws []godjvu.Word) []wordlist.Token {
+func tokens(ws []djvu.Word) []wordlist.Token {
 	ts := make([]wordlist.Token, len(ws))
 	type line struct{ first, last, width int }
 	var lines []line
@@ -77,12 +77,12 @@ func tokens(ws []godjvu.Word) []wordlist.Token {
 
 // pageNumberLine reports whether the words of one line are just a page
 // number, as headers and footers print it.
-func pageNumberLine(ws []godjvu.Word) bool {
+func pageNumberLine(ws []djvu.Word) bool {
 	return len(ws) == 1 && strings.IndexFunc(ws[0].Text, func(r rune) bool { return !unicode.IsDigit(r) }) < 0
 }
 
 // trimPageNumbers drops a page number on the first or last line of ws.
-func trimPageNumbers(ws []godjvu.Word) []godjvu.Word {
+func trimPageNumbers(ws []djvu.Word) []djvu.Word {
 	line := func(at int) (from, to int) {
 		from, to = at, at
 		for from > 0 && ws[from-1].Line == ws[at].Line {

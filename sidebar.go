@@ -6,7 +6,7 @@ import (
 	neturl "net/url"
 	"strings"
 
-	"djvu-viewer/godjvu"
+	djvu "github.com/obulat/go-djvu"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -26,14 +26,14 @@ const sidebarWidth = 300
 // once, and the tree's state.
 type contentsState struct {
 	read     bool
-	outline  []*godjvu.Bookmark
-	tree     ui.OutlineState[*godjvu.Bookmark]
+	outline  []*djvu.Bookmark
+	tree     ui.OutlineState[*djvu.Bookmark]
 	row      int
 	shownRow int
 }
 
 // outline returns the open book's table of contents, reading it once.
-func (v *viewer) outline() []*godjvu.Bookmark {
+func (v *viewer) outline() []*djvu.Bookmark {
 	t := &v.contents
 	if !t.read && v.hasBook() {
 		t.read = true
@@ -42,12 +42,12 @@ func (v *viewer) outline() []*godjvu.Bookmark {
 		} else {
 			t.outline, _ = v.doc.Outline()
 		}
-		t.tree = ui.OutlineState[*godjvu.Bookmark]{}
+		t.tree = ui.OutlineState[*djvu.Bookmark]{}
 		t.row, t.shownRow = -1, -1
 		t.tree.List.Selected = &t.row
 		// Every chapter open, as a book's contents page shows them.
-		var open func([]*godjvu.Bookmark)
-		open = func(bs []*godjvu.Bookmark) {
+		var open func([]*djvu.Bookmark)
+		open = func(bs []*djvu.Bookmark) {
 			for _, b := range bs {
 				if len(b.Children) > 0 {
 					t.tree.Open.Add(b)
@@ -92,9 +92,9 @@ func (v *viewer) contentsPanel(c *ui.Context) {
 		ui.Text(c, "This book has no table of contents.").TextColor(t.TextMuted).Padding(8)
 		return
 	}
-	ui.Outline(c.Key("contents"), &cs.tree, outline, func(b *godjvu.Bookmark) []*godjvu.Bookmark {
+	ui.Outline(c.Key("contents"), &cs.tree, outline, func(b *djvu.Bookmark) []*djvu.Bookmark {
 		return b.Children
-	}, func(b *godjvu.Bookmark) {
+	}, func(b *djvu.Bookmark) {
 		ui.Row(c).Gap(8).Grow(1).Children(func() {
 			ui.Text(c, b.Title).Grow(1).SingleLine()
 			if p, ok := v.pageOf(b.URL, v.page); ok && v.ebook == nil {
@@ -179,7 +179,7 @@ func (v *viewer) pageOf(url string, page int) (int, bool) {
 }
 
 // linksOf returns a page's links, reading its annotations once.
-func (v *viewer) linksOf(page int) []godjvu.Link {
+func (v *viewer) linksOf(page int) []djvu.Link {
 	if ls, ok := v.links[page]; ok {
 		return ls
 	}
@@ -190,13 +190,13 @@ func (v *viewer) linksOf(page int) []godjvu.Link {
 
 // linkAt returns the link under (x, y), in page pixels, if any: the last,
 // as it is drawn on top.
-func linkAt(ls []godjvu.Link, x, y int) (godjvu.Link, bool) {
+func linkAt(ls []djvu.Link, x, y int) (djvu.Link, bool) {
 	for i := len(ls) - 1; i >= 0; i-- {
 		if ls[i].Contains(image.Pt(x, y)) {
 			return ls[i], true
 		}
 	}
-	return godjvu.Link{}, false
+	return djvu.Link{}, false
 }
 
 // follow goes where url leads from page: a page of the book at once, a

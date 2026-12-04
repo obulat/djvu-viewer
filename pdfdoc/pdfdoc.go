@@ -1,6 +1,6 @@
 // Package pdfdoc opens PDF books for the viewer, with the system's own
 // PDF engine: pages, their words with boxes, the outline, links and the
-// metadata, in the terms of package godjvu, so that the viewer shows them
+// metadata, in the terms of package go-djvu, so that the viewer shows them
 // as it does DjVu pages.
 //
 // Page pixels are those of the page printed at DPI dots per inch, as a

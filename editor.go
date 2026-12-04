@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"djvu-viewer/godjvu"
+	djvu "github.com/obulat/go-djvu"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -62,8 +62,8 @@ func (v *viewer) startEditing() {
 			e.fields = append(e.fields, field{key: k, value: meta[k]})
 		}
 	}
-	var flat func(bs []*godjvu.Bookmark, depth int)
-	flat = func(bs []*godjvu.Bookmark, depth int) {
+	var flat func(bs []*djvu.Bookmark, depth int)
+	flat = func(bs []*djvu.Bookmark, depth int) {
 		for _, b := range bs {
 			en := entry{title: b.Title, url: b.URL, depth: depth}
 			if p, ok := v.doc.PageOf(b.URL, 0); ok && !strings.HasPrefix(b.URL, "#+") && !strings.HasPrefix(b.URL, "#-") {
@@ -90,11 +90,11 @@ func (e *editorState) metadata() map[string]string {
 
 // outline is the entries as a tree: each under the last one before it
 // that is less deep.
-func (e *editorState) outline() []*godjvu.Bookmark {
-	var top []*godjvu.Bookmark
-	var stack []*godjvu.Bookmark
+func (e *editorState) outline() []*djvu.Bookmark {
+	var top []*djvu.Bookmark
+	var stack []*djvu.Bookmark
 	for _, en := range e.entries {
-		b := &godjvu.Bookmark{Title: strings.TrimSpace(en.title), URL: en.url}
+		b := &djvu.Bookmark{Title: strings.TrimSpace(en.title), URL: en.url}
 		if en.page >= 1 {
 			b.URL = fmt.Sprintf("#%d", int(en.page))
 		}
@@ -256,7 +256,7 @@ func (v *viewer) saveBook(path string) {
 	}
 	e.saving, e.err = true, nil
 	go func() {
-		err := dj.WriteFile(path, godjvu.Changes{Outline: &outline, Metadata: &meta})
+		err := dj.WriteFile(path, djvu.Changes{Outline: &outline, Metadata: &meta})
 		v.post(func() {
 			e.saving = false
 			if err != nil {

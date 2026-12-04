@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"djvu-viewer/godjvu"
-	"djvu-viewer/library"
-	"djvu-viewer/ocr"
-	"djvu-viewer/wordlist"
+	"github.com/obulat/djvu-viewer/library"
+	"github.com/obulat/djvu-viewer/ocr"
+	"github.com/obulat/djvu-viewer/wordlist"
+	djvu "github.com/obulat/go-djvu"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -347,7 +347,7 @@ func TestSelectAndCopy(t *testing.T) {
 }
 
 func TestSelectedText(t *testing.T) {
-	ws := []godjvu.Word{
+	ws := []djvu.Word{
 		{Text: "a", Line: 0}, {Text: "b", Line: 0}, {Text: "c", Line: 1}, {Text: "d", Line: 1},
 	}
 	if got := selectedText(ws, 1, 3); got != "b\nc d" {
@@ -495,7 +495,7 @@ func TestSaveSelection(t *testing.T) {
 }
 
 func TestTrimPageNumbers(t *testing.T) {
-	ws := []godjvu.Word{{Text: "12", Line: 0}, {Text: "a", Line: 1}, {Text: "b", Line: 1}, {Text: "7", Line: 2}, {Text: "13", Line: 3}}
+	ws := []djvu.Word{{Text: "12", Line: 0}, {Text: "a", Line: 1}, {Text: "b", Line: 1}, {Text: "7", Line: 2}, {Text: "13", Line: 3}}
 	got := trimPageNumbers(ws)
 	if len(got) != 3 || got[0].Text != "a" || got[2].Text != "7" {
 		t.Errorf("got %v", got)
@@ -508,15 +508,15 @@ func TestTrimPageNumbers(t *testing.T) {
 // Headings and other short lines without punctuation end sentences; a
 // paragraph's short last line does not.
 func TestTokensBreakAtHeadings(t *testing.T) {
-	line := func(n, x0, x1 int, texts ...string) []godjvu.Word {
-		var ws []godjvu.Word
+	line := func(n, x0, x1 int, texts ...string) []djvu.Word {
+		var ws []djvu.Word
 		step := (x1 - x0) / len(texts)
 		for i, s := range texts {
-			ws = append(ws, godjvu.Word{Text: s, Line: n, Box: image.Rect(x0+i*step, 10*n, x0+(i+1)*step-2, 10*n+8)})
+			ws = append(ws, djvu.Word{Text: s, Line: n, Box: image.Rect(x0+i*step, 10*n, x0+(i+1)*step-2, 10*n+8)})
 		}
 		return ws
 	}
-	var ws []godjvu.Word
+	var ws []djvu.Word
 	ws = append(ws, line(0, 300, 400, "Замысел")...)
 	ws = append(ws, line(1, 0, 400, "Эта", "маленькая", "книжка", "о")...)
 	ws = append(ws, line(2, 0, 400, "большой", "памяти", "имеет", "длинную")...)
@@ -591,10 +591,10 @@ func TestEditCommands(t *testing.T) {
 }
 
 func TestFindIn(t *testing.T) {
-	var ws []godjvu.Word
+	var ws []djvu.Word
 	for i, l := range []string{"Эта маленькая книжка о боль-", "шой Памяти, имеет ёлку", "и память."} {
 		for _, w := range strings.Fields(l) {
-			ws = append(ws, godjvu.Word{Text: w, Line: i})
+			ws = append(ws, djvu.Word{Text: w, Line: i})
 		}
 	}
 	for q, want := range map[string][][2]int{
@@ -660,7 +660,7 @@ func TestSearch(t *testing.T) {
 }
 
 // corpusBook returns a book of DJVU_CORPUS that ok accepts.
-func corpusBook(t *testing.T, ok func(*godjvu.Document) bool) string {
+func corpusBook(t *testing.T, ok func(*djvu.Document) bool) string {
 	dir := os.Getenv("DJVU_CORPUS")
 	if dir == "" {
 		t.Skip("set DJVU_CORPUS")
@@ -670,7 +670,7 @@ func corpusBook(t *testing.T, ok func(*godjvu.Document) bool) string {
 		if found != "" || err != nil || e.IsDir() || strings.Contains(p, "/.caltrash/") || !strings.EqualFold(filepath.Ext(p), ".djvu") {
 			return nil
 		}
-		if d, err := godjvu.Open(p); err == nil && ok(d) {
+		if d, err := djvu.Open(p); err == nil && ok(d) {
 			found = p
 		}
 		return nil
@@ -684,7 +684,7 @@ func corpusBook(t *testing.T, ok func(*godjvu.Document) bool) string {
 // The table of contents lists the outline, and choosing an entry goes to
 // its page.
 func TestContents(t *testing.T) {
-	path := corpusBook(t, func(d *godjvu.Document) bool {
+	path := corpusBook(t, func(d *djvu.Document) bool {
 		o, _ := d.Outline()
 		return len(o) >= 3
 	})
@@ -711,7 +711,7 @@ func TestContents(t *testing.T) {
 
 // A click on a web link asks before opening it.
 func TestWebLink(t *testing.T) {
-	path := corpusBook(t, func(d *godjvu.Document) bool {
+	path := corpusBook(t, func(d *djvu.Document) bool {
 		a, err := d.Annotations(0)
 		return err == nil && len(a.Links) > 0 && !strings.HasPrefix(a.Links[0].URL, "#")
 	})
@@ -803,7 +803,7 @@ func TestEditBookInfo(t *testing.T) {
 	if v.editor.err != nil || v.editor.open {
 		t.Fatalf("saving: %v, open %v", v.editor.err, v.editor.open)
 	}
-	want := []*godjvu.Bookmark{{Title: "Замысел", URL: "#5", Children: []*godjvu.Bookmark{{Title: "Дальше", URL: "#7"}}}}
+	want := []*djvu.Bookmark{{Title: "Замысел", URL: "#5", Children: []*djvu.Bookmark{{Title: "Дальше", URL: "#7"}}}}
 	if got := v.outline(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("outline %v", got)
 	}
@@ -851,7 +851,7 @@ func (f *fakeEngine) Recognize(img image.Image, tags []string) ([]ocr.Word, erro
 // and search like a text layer's, the book's languages are kept, pages
 // shown later are recognized as they come, and the text is cached.
 func TestRecognizeText(t *testing.T) {
-	path := corpusBook(t, func(d *godjvu.Document) bool {
+	path := corpusBook(t, func(d *djvu.Document) bool {
 		ws, _ := d.Words(0)
 		ws2, _ := d.Words(1)
 		return d.PageCount() > 3 && len(ws) == 0 && len(ws2) == 0

@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # The PDF engine and Apple Vision are macOS's own.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
+      - run: go test ./...
+      - name: Build the app
+        run: go tool mygo build -skip-dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DjVu Viewer
+          path: build/darwin-*/DjVu Viewer.app

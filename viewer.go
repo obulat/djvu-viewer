@@ -7,10 +7,10 @@ import (
 	"path/filepath"
 	"slices"
 
-	"djvu-viewer/epub"
-	"djvu-viewer/library"
-	"djvu-viewer/ocr"
-	"djvu-viewer/wordlist"
+	"github.com/obulat/djvu-viewer/epub"
+	"github.com/obulat/djvu-viewer/library"
+	"github.com/obulat/djvu-viewer/ocr"
+	"github.com/obulat/djvu-viewer/wordlist"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -749,8 +749,8 @@ func (v *viewer) toolbar(c *ui.Context) {
 			v.booklet.open = true
 		}
 		// Book Info writes DjVu files alone.
-		_, djvu := v.doc.(djvuDocument)
-		if ui.Button(c.Key("book-info"), "Book Info…").Disabled(!open || !djvu).Clicked() {
+		_, isDjvu := v.doc.(djvuDocument)
+		if ui.Button(c.Key("book-info"), "Book Info…").Disabled(!open || !isDjvu).Clicked() {
 			v.startEditing()
 		}
 		if ui.Button(c.Key("words"), "Words").Disabled(v.store == nil).Clicked() {
